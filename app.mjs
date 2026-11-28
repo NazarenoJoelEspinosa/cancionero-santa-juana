@@ -1,5 +1,6 @@
 import {repertoire} from "./songs.mjs";
 import {mountAdmin, safeUrl} from "./admin.mjs";
+import {checkProgram} from "./shared.mjs";
 import {
   labels, templates, allSlots, christmas, today, shift, monthShift, dateText, dateLabel,
   calendarSource, dayOptions, upcoming, readingsFor, normalize, isSuggested, validUses,
@@ -20,6 +21,8 @@ let placeFilter = "";
 let celebrationFilter = "";
 let singer = 0;
 let notificationTimeout;
+let remoteCatalog;
+let sharedProgram;
 let data;
 try { data = JSON.parse(localStorage.getItem(key) || "{}"); } catch { data = {}; }
 data = {plans:{},versions:{},songEdits:{},toneEdits:{},...data};
@@ -38,6 +41,8 @@ let sorted;
 let byId;
 const versions = song => [...song.versions,...(data.versions[song.id]??[])].map((v,i)=>data.toneEdits[song.id]?.[i]??v);
 const tone = (song,index) => versions(song)[index]?.tone || "Tono sin indicar";
+const catalogFields = ({songEdits,versions,toneEdits}) => ({songEdits,versions,toneEdits});
+const canConnect = /^https?:$/.test(location.protocol);
 const activeDate = value => /^\d{4}-\d{2}-\d{2}$/.test(value??"") && Number.isFinite(Date.parse(value)) ? value : today();
 const route = () => {
   const [page,rest=""]=(location.hash.slice(1)||"inicio").split("?");
@@ -211,7 +216,7 @@ function builder(params) {
   </section></div><div class="stack">
     ${readings(day,event,variant)}
     <section class="card"><h3>Tu programa</h3><p class="muted card-date">${items.length} ${items.length===1?"canto elegido":"cantos elegidos"}. Se guarda en este navegador.</p>
-    <div class="actions section-space">${navlink(target,"Abrir programa","button small")}${btn("copy","Copiar para WhatsApp","", "secondary small")}</div></section>
+    <div class="actions section-space">${navlink(target,"Abrir programa","button small")}${btn("whatsapp","Enviar por WhatsApp")}${navlink(routeFor("imprimir",day,event.id,variant),"Imprimir misa completa","button small secondary")}</div></section>
     ${unplaced.length?`<section class="card"><h3>Cantos de la celebración</h3>
     <p class="muted card-date">El coro todavía tiene que confirmar en qué momento van.</p>
     ${unplaced.map(s=>`<div class="song-row"><button class="song-button" data-do="song" ${val("song",s.id)}>${h(s.title)}</button></div>`).join("")}</section>`:""}
@@ -220,8 +225,36 @@ function builder(params) {
 function versionDetails(song,index) {
   const v=versions(song)[index]??versions(song)[0];
   if(!v)return "<p class='empty'>Este canto todavía no tiene acordes ni audio cargados.</p>";
-  return `${v.chords?`<pre>${h(v.chords)}</pre>`:"<p class='empty'>Abrí el archivo del coro para consultar esta versión.</p>"}
-    <div class="actions">${link(v.url,"Abrir archivo del coro")}${link(v.audio,"Escuchar audio del coro")}</div>`;
+  return `${scoreMarkup(v.chords)}${v.audio&&!v.audio.includes("drive.google.com")?`<div class="actions">${link(v.audio,"Escuchar audio del coro")}</div>`:""}`;
+}
+const scoreMarkup = score => score?.trim()?`<pre class="song-score">${h(score)}</pre>`:"<p class='empty'>Letra y acordes pendientes de cargar en Administración.</p>";
+function snapshot(current) {
+  const {day,event,variant}=current;
+  const items=itemsFor(current);
+  return {
+    title:event.name+(variant?" · "+christmas[variant]:""),
+    date:day,
+    refs:readingsFor(day,event,variant).refs,
+    songs:templates[event.kind].flatMap(slot=>items.filter(row=>row.slot===slot).map(row=>{
+      const song=byId.get(row.song);
+      return {title:song.title,slot,tone:tone(song,row.version),score:versions(song)[row.version]?.chords??""};
+    })),
+  };
+}
+function completeProgram(value,back="",reading="") {
+  return headings("Programa del coro",value.title,dateLabel(value.date),back)+`
+    <div class="actions bottom-space">${btn("print","Imprimir o guardar como PDF","","small")}</div>
+    ${reading|| (value.refs.length?`<section class="card bottom-space"><h2>Lecturas de la misa</h2><ul class="reading-list">
+      ${value.refs.map(([part,ref])=>`<li><span>${h(part)}</span><strong>${h(ref)}</strong></li>`).join("")}</ul></section>`:"")}
+    <div class="stack bottom-space">${value.songs.map(song=>`<article class="card printable-song">
+      <p class="eyebrow">${h(song.slot)}</p><h2>${h(song.title)}</h2>
+      <p class="muted">${h(song.tone)}</p>${scoreMarkup(song.score)}
+    </article>`).join("")||"<p class='empty'>Agregá un canto al programa para imprimirlo.</p>"}</div>`;
+}
+function fullPrint(params) {
+  const current=chosen(params);
+  return completeProgram(snapshot(current),navlink(routeFor("programa",current.day,current.event.id,current.variant),"Volver al programa","button secondary"),
+    `<div class="bottom-space">${readings(current.day,current.event,current.variant)}</div>`);
 }
 function program(params) {
   const current=chosen(params), {day,event,variant}=current;
@@ -233,7 +266,8 @@ function program(params) {
     <section class="card">
       <h2>Orden de los cantos</h2>
       ${items.length?items.map((r,i)=>`<div class="song-row"><div><strong>${h(byId.get(r.song).title)}</strong><p class="muted">${h(r.slot)} · ${h(tone(byId.get(r.song),r.version))}</p></div>${btn("sing","Abrir",val("index",i))}</div>`).join(""):`<p class="empty">Agregá un canto desde el armador para verlo acá.</p>`}
-      <div class="actions section-space">${btn("copy","Copiar para WhatsApp")}${btn("print","Imprimir programa")}</div>
+      <div class="actions section-space">${btn("whatsapp","Enviar por WhatsApp","","small")}${btn("copy","Copiar programa")}
+        ${navlink(routeFor("imprimir",day,event.id,variant),"Imprimir misa completa","button small secondary")}</div>
     </section>
     ${song?`<section class="card" id="sing-card"><div class="eyebrow">${h(row.slot)} · ${singer+1} de ${items.length}</div><h2>${h(song.title)}</h2><p class="muted card-date">${h(tone(song,row.version))}</p>
       ${versionDetails(song,row.version)}<div class="actions section-space">${btn("sing","Canto anterior",val("index",singer-1)+(singer===0?" disabled":""))}${btn("sing","Canto siguiente",val("index",singer+1)+(singer===items.length-1?" disabled":""),"small")}</div>
@@ -249,10 +283,12 @@ function render() {
   sorted=[...byId.values()].filter(song=>!song.hidden).sort((a,b)=>a.title.localeCompare(b.title,"es"));
   document.querySelectorAll("nav a").forEach(a=>a.getAttribute("href")==="#"+page ? a.setAttribute("aria-current","page") : a.removeAttribute("aria-current"));
   if(page==="admin") {
-    mountAdmin(view,{params,h,normalize,byId,versions,data,save,render,announce});
+    mountAdmin(view,{params,h,normalize,byId,versions,data,save,render,announce,
+      publish:remoteCatalog?.canPublish?publishCatalog:null});
     return;
   }
-  view.innerHTML=({inicio:home,calendario:calendarView,cancionero:catalog,armar:builder,programa:program}[page]??home)(params);
+  view.innerHTML=({inicio:home,calendario:calendarView,cancionero:catalog,armar:builder,programa:program,imprimir:fullPrint,
+    compartir:()=>sharedProgram?completeProgram(sharedProgram):'<p class="card section-space" role="status">Cargando programa compartido…</p>'}[page]??home)(params);
 }
 function dialogShow(title,content) {
   dialog.innerHTML=`<header class="dialog-head"><h2>${h(title)}</h2>${btn("close","Cerrar")}</header>${content}`;
@@ -306,6 +342,69 @@ async function copyProgram(current) {
   try { await navigator.clipboard.writeText(text); announce("Programa copiado para compartir."); }
   catch { dialogShow("Copiar programa",`<textarea readonly aria-label="Programa del coro">${h(text)}</textarea>`); }
 }
+async function loadCatalog() {
+  if(!canConnect)return;
+  try {
+    const response=await fetch("/api/catalog");
+    if(!response.ok)return;
+    const remote=await response.json();
+    if(!remote.catalog||!Number.isInteger(remote.revision))return;
+    remoteCatalog=remote;
+    const local=catalogFields(data);
+    const pristine=Object.values(local).every(map=>!Object.keys(map).length);
+    const unchanged=data.syncedCatalog===JSON.stringify(local);
+    if(pristine||unchanged) {
+      data={...data,...remote.catalog,catalogRevision:remote.revision,syncedCatalog:JSON.stringify(catalogFields(remote.catalog))};
+      save();
+    }
+    render();
+  } catch { /* El archivo descargable puede funcionar sin servidor. */ }
+}
+async function publishCatalog(password) {
+  const catalog=catalogFields(data);
+  const response=await fetch("/api/catalog",{method:"PUT",
+    headers:{"Content-Type":"application/json","Authorization":"Bearer "+password},
+    body:JSON.stringify({revision:data.catalogRevision??0,catalog})});
+  const result=await response.json();
+  if(!response.ok)throw new Error(result.error);
+  save({...data,catalogRevision:result.revision,syncedCatalog:JSON.stringify(catalog)});
+}
+async function loadShared() {
+  const [page,params]=route();
+  if(page!=="compartir")return;
+  sharedProgram=null;
+  const hash=location.hash;
+  try {
+    const id=params.get("id");
+    if(!canConnect||!/^[a-f0-9]{32}$/.test(id??""))throw new Error();
+    const response=await fetch("/api/programs/"+id);
+    if(!response.ok)throw new Error();
+    const value=checkProgram(await response.json());
+    if(hash===location.hash){sharedProgram=value;render();}
+  } catch {
+    if(hash===location.hash)view.innerHTML='<p class="card section-space">No se pudo abrir el programa compartido.</p>';
+  }
+}
+async function sendWhatsApp(current) {
+  const value=snapshot(current);
+  if(!value.songs.length){announce("Agregá al menos un canto al programa.");return;}
+  const list=value.songs.map(s=>s.slot+" — "+s.title+(s.tone==="Tono sin indicar"?"":" ("+s.tone+")"));
+  let message=[value.title,dateLabel(value.date),"",...list].join("\n");
+  let note="Para adjuntar toda la misa con letras y acordes, guardala como PDF desde Imprimir misa completa.";
+  if(remoteCatalog) {
+    try {
+      const response=await fetch("/api/programs",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(value)});
+      const result=await response.json();
+      if(!response.ok)throw new Error();
+      const url=new URL(location.href);
+      url.hash="compartir?id="+result.id;
+      message=[value.title,dateLabel(value.date),url.href].join("\n");
+      note="El enlace abre la misa completa con letras y acordes.";
+    } catch { /* Se mantiene disponible el envío del orden y la impresión. */ }
+  }
+  dialogShow("Enviar por WhatsApp",`<p>${h(note)}</p><div class="actions section-space">
+    ${link("https://wa.me/?text="+encodeURIComponent(message),"Abrir WhatsApp")}</div>`);
+}
 document.addEventListener("click",async event=>{
   const b=event.target.closest("[data-do]");
   if(!b)return;
@@ -326,6 +425,7 @@ document.addEventListener("click",async event=>{
   if(a.do==="confirm-add"&&song)addConfirmed(current,song,a.slot);
   if(a.do==="remove"){rememberSlots();savePlan(current,itemsFor(current).filter(r=>r.id!==a.item));render();announce("Canto quitado.");}
   if(a.do==="copy")await copyProgram(current);
+  if(a.do==="whatsapp")await sendWhatsApp(current);
   if(a.do==="print")window.print();
   if(a.do==="sing"){singer=+a.index;render();view.querySelector("#sing-card")?.scrollIntoView({block:"start"});}
 });
@@ -363,5 +463,7 @@ dialog.addEventListener("submit",event=>{
   songDialog(song,versions(song).length-1);
   if(saved)announce("Versión guardada en este navegador.");
 });
-window.addEventListener("hashchange",()=>{openSlots=new Set();singer=0;render();window.scrollTo(0,0);});
+window.addEventListener("hashchange",()=>{openSlots=new Set();singer=0;sharedProgram=null;render();void loadShared();window.scrollTo(0,0);});
 render();
+void loadShared();
+void loadCatalog();

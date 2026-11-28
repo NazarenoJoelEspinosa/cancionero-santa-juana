@@ -148,4 +148,16 @@ pre { background: #f7f4ea; color: var(--ink); border-radius: 8px; padding: 12px;
   .day.has-event b::after { content: "·"; color: #926726; padding-left: 2px; }
 }
 @media (max-width: 435px) { .catalog { grid-template-columns: 1fr; } .formgrid { grid-template-columns: 1fr; } .reading-list li { grid-template-columns: 1fr; gap: 1px; } }
-@media print { .topbar,.footer,.actions, #toast { display: none; } body { background: white; } .frame { width: 100%; } .two-column { display: block; } .card { border: 0; } }
+.song-score { white-space: pre; overflow-x: auto; font-size: clamp(.78rem, 2.5vw, 1rem); }
+.printable-song h2 { margin-top: .2rem; }
+@media print {
+  @page { margin: 14mm; }
+  .topbar,.footer,.actions,.skip,.page-head .button,#toast { display: none !important; }
+  body,.card,.song-score { background: white; color: #111; }
+  .frame { width: 100%; }
+  .two-column,.stack { display: block; }
+  .page-head { margin-top: 0; }
+  .card { border: 0; padding: .4rem 0; }
+  .printable-song h2,.printable-song .eyebrow,.printable-song .muted { break-after: avoid; }
+  .song-score { padding: 0; overflow: visible; white-space: pre-wrap; font-size: 10pt; }
+}

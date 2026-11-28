@@ -52,7 +52,7 @@ export function parseBackup(raw) {
   };
 }
 
-export function mountAdmin(view,{params,h,normalize,byId,versions,data,save,render,announce}) {
+export function mountAdmin(view,{params,h,normalize,byId,versions,data,save,render,announce,publish}) {
   const song=byId.get(params.get("canto"));
   const adding=params.has("nuevo");
   const list=[...byId.values()].sort((a,b)=>a.title.localeCompare(b.title,"es"));
@@ -105,7 +105,11 @@ export function mountAdmin(view,{params,h,normalize,byId,versions,data,save,rend
     <aside class="stack"><section class="card stack"><h2>Cantos</h2>
       <label>Buscar por nombre<input id="admin-search" type="search" placeholder="Ej. Soy peregrino"></label>
       <ul id="admin-results" class="admin-results">${listing("")}</ul>
-    </section><section class="card stack"><h2>Copia de seguridad</h2>
+    </section>${publish?`<section class="card stack"><h2>Publicar cancionero</h2>
+      <p class="muted">Aplica los cambios del cancionero en la web de la parroquia.</p>
+      <form id="admin-publish" class="stack"><label>Clave de Administración<input name="key" type="password" required autocomplete="current-password"></label>
+      <div><button class="button small" type="submit">Publicar cambios</button></div></form>
+    </section>`:""}<section class="card stack"><h2>Copia de seguridad</h2>
       <p class="muted">Incluye las ediciones del cancionero, los tonos y los programas guardados.</p>
       <div>${button("export","Descargar copia",true)}</div>
       <details><summary>Restaurar una copia</summary>
@@ -188,5 +192,17 @@ export function mountAdmin(view,{params,h,normalize,byId,versions,data,save,rend
       const next=parseBackup(await file.text());
       if(save(next)){render();announce("Copia restaurada.");}
     } catch(error) { announce(error instanceof SyntaxError?"El archivo no contiene un JSON válido.":error.message); }
+  });
+  view.querySelector("#admin-publish")?.addEventListener("submit",async event=>{
+    event.preventDefault();
+    const form=event.target;
+    const button=form.querySelector("button");
+    button.disabled=true;
+    try {
+      await publish(new FormData(form).get("key"));
+      form.reset();
+      announce("Cancionero publicado.");
+    } catch(error) { announce(error.message); }
+    finally { button.disabled=false; }
   });
 }
