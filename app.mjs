@@ -1,0 +1,356 @@
+import {repertoire} from "./songs.mjs";
+import {
+  labels, templates, allSlots, christmas, today, shift, monthShift, dateText, dateLabel,
+  calendarSource, dayOptions, upcoming, readingsFor, normalize, isSuggested, validUses,
+} from "./liturgy.mjs";
+
+const view = document.querySelector("#view");
+const dialog = document.querySelector("#dialog");
+const toast = document.querySelector("#toast");
+const ART = "./juana.webp";
+const DRIVE = "https://drive.google.com/drive/folders/1fdx37ed-16HXDBO4gB8gAw8RmvtyQcix";
+const key = "cancionero-santa-juana-v1";
+const rankLabels = {S:"Solemnidad",F:"Fiesta",M:"Memoria",m:"Memoria libre","m*":"Conmemoración facultativa"};
+let month;
+let chosenDay;
+let openSlots = new Set();
+let query = "";
+let placeFilter = "";
+let celebrationFilter = "";
+let singer = 0;
+let notificationTimeout;
+let data;
+try { data = JSON.parse(localStorage.getItem(key) || "{}"); } catch { data = {}; }
+data = {plans:{},versions:{},...data};
+
+const h = value => String(value ?? "").replace(/[&<>"']/g,x=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[x]));
+const link = (url,title) => url ? `<a class="textlink" href="${h(url)}" target="_blank" rel="noopener">${h(title)}</a>` : "";
+const btn = (action,title,attrs="",style="secondary small") => `<button class="button ${style}" type="button" data-do="${action}" ${attrs}>${h(title)}</button>`;
+const option = (value,title,selected) => `<option value="${h(value)}" ${value===selected?"selected":""}>${h(title)}</option>`;
+const pick = (name,content) => `<select id="${name}">${content}</select>`;
+const label = (title,control) => `<label>${title}${control}</label>`;
+const dayInput = (id,day) => `<input id="${id}" type="date" min="1900-01-01" max="2199-12-31" value="${h(day)}" required>`;
+const navlink = (route,title,style="button") => `<a class="${style}" href="#${h(route)}">${h(title)}</a>`;
+const val = (s,t) => `data-${s}="${h(t)}"`;
+const matches = (s,q) => normalize(s).includes(normalize(q));
+const sorted = [...repertoire].sort((a,b)=>a.title.localeCompare(b.title,"es"));
+const byId = new Map(sorted.map(s=>[s.id,s]));
+const versions = song => [...song.versions,...(data.versions[song.id]??[])];
+const tone = (song,index) => versions(song)[index]?.tone || "Tono sin indicar";
+const activeDate = value => /^\d{4}-\d{2}-\d{2}$/.test(value??"") && Number.isFinite(Date.parse(value)) ? value : today();
+const route = () => {
+  const [page,rest=""]=(location.hash.slice(1)||"inicio").split("?");
+  return [page,new URLSearchParams(rest)];
+};
+const routeFor = (page,day,event,variant) => {
+  const params=new URLSearchParams({fecha:day});
+  if(event)params.set("celebracion",event);
+  if(variant)params.set("misa",variant);
+  return page+"?"+params.toString();
+};
+function announce(message) {
+  toast.textContent=message;
+  clearTimeout(notificationTimeout);
+  notificationTimeout=setTimeout(()=>toast.textContent="",3400);
+}
+function save() {
+  try { localStorage.setItem(key,JSON.stringify(data)); return true; }
+  catch { announce("No se pudo guardar en este navegador."); return false; }
+}
+function chosen(params) {
+  const day=activeDate(params.get("fecha"));
+  const known=dayOptions(day);
+  const selected=params.get("celebracion");
+  const custom=selected?.startsWith("propia-") ? selected.slice(7) : "";
+  const event=known.options.find(o=>o.id===selected) ??
+    (Object.hasOwn(labels,custom) ? {id:selected,kind:custom,name:labels[custom],scope:"Celebración elegida por el coro"} : known.options[0]);
+  const requested=params.get("misa");
+  const variant=event.kind==="navidad" ? Object.hasOwn(christmas,requested??"") ? requested : event.variant??"dia" : "";
+  const id=[day,event.id,variant].join("|");
+  return {day,event,known,variant,id};
+}
+function headings(eyebrow,title,sub,action="") {
+  return `<header class="page-head"><div><div class="eyebrow">${h(eyebrow)}</div><h1>${h(title)}</h1>${sub?`<p class="muted">${h(sub)}</p>`:""}</div>${action}</header>`;
+}
+function readings(day,event,variant,home=false) {
+  const r=readingsFor(day,event,variant);
+  return `<section class="card readings" aria-label="Lecturas">
+    <div class="eyebrow">${home?"Lecturas de hoy":"Lecturas de esta celebración"}</div>
+    <h2>${h(event.name)}</h2><p class="muted card-date">${h(dateLabel(day))}${variant?" · "+h(christmas[variant]):""}</p>
+    ${r.refs.length?`<ul class="reading-list">${r.refs.map(([label,ref])=>`<li><span>${h(label)}</span><strong>${h(ref)}</strong></li>`).join("")}</ul>`:
+      `<p class="empty">${r.url?"Las referencias de esta fecha están pendientes de cargar.":"Las lecturas propias de esta celebración están pendientes de confirmar."}</p>`}
+    ${link(r.url,r.source)}
+  </section>`;
+}
+function home() {
+  const day=today(), event=dayOptions(day).options[0], next=upcoming(day).slice(0,4);
+  const last=Object.values(data.plans).filter(p=>p.changed).sort((a,b)=>b.changed-a.changed)[0];
+  return `<section class="hero">
+    <img class="hero-art" src="${ART}" alt="Santa Juana de Arco, pintura de Jules Bastien-Lepage">
+    <div class="hero-copy"><div class="eyebrow">Parroquia Santa Juana de Arco · Ciudadela</div>
+      <h1>Cancionero<br><em>Santa Juana</em></h1>
+      <p>Prepará la misa con las lecturas del día y los cantos de nuestro coro.</p>
+      <div class="actions">${navlink("armar","Armar una misa","button gold")}${navlink("cancionero","Ver cancionero","button ghost")}</div>
+    </div>
+  </section>
+  <div class="dashboard">
+    ${readings(day,event,event.kind==="navidad"?"dia":"",true)}
+    <section class="card"><div class="eyebrow">Calendario litúrgico</div><h2>Próximas celebraciones</h2>
+      ${next.length?`<ul class="home-events">${next.map(e=>`<li><a class="event-link" href="#${h(routeFor("armar",e.date,e.id))}">
+        <span class="date-tile"><b>${+e.date.slice(8)}</b>${h(dateText(e.date,{month:"short"}).replace(".",""))}</span>
+        <span><strong>${h(e.name)}</strong>${e.scope?`<br><small class="muted">${h(e.scope)}</small>`:""}</span></a></li>`).join("")}</ul>`:`<p class="empty">Consultá el calendario para elegir una fecha.</p>`}
+      ${navlink("calendario","Ver calendario","button secondary")}
+      ${last?`<div class="section-space">${navlink(routeFor("armar",last.day,last.event,last.variant),"Continuar último programa","textlink")}</div>`:""}
+    </section>
+  </div>`;
+}
+function calendarView(params) {
+  chosenDay ??= activeDate(params.get("fecha"));
+  month ??= chosenDay.slice(0,7)+"-01";
+  const first=new Date(month+"T12:00:00Z").getUTCDay();
+  const offset=(first+6)%7;
+  const size=+shift(monthShift(month,1),-1).slice(8);
+  const opts=dayOptions(chosenDay);
+  const weekdays=["Lun","Mar","Mié","Jue","Vie","Sáb","Dom"];
+  const cells=Array.from({length:size},(_,i)=>{
+    const day=shift(month,i);
+    const info=dayOptions(day);
+    const first=info.options[0], visible=info.options.find(e=>e.scope)??first;
+    const special=Boolean(visible.scope)||Boolean(first.rank)||[0,6].includes(new Date(day+"T12:00:00Z").getUTCDay());
+    return `<button class="day ${special?"has-event":""}" type="button" data-do="day" ${val("date",day)}
+      aria-pressed="${day===chosenDay}" aria-label="${h(dateLabel(day)+", "+visible.name)}"><b>${i+1}</b>${special?`<small>${h(visible.name)}</small>`:""}</button>`;
+  }).join("");
+  return headings("Argentina · Diócesis de San Martín","Calendario litúrgico","Elegí una fecha para consultar qué se celebra y preparar el programa.")+
+    `<div class="two-column"><section class="card">
+      <div class="month-bar">${btn("prev-month","Anterior")}<h2>${h(dateText(month,{month:"long",year:"numeric"}))}</h2>${btn("next-month","Siguiente")}</div>
+      <div class="calendar-grid">${weekdays.map(w=>`<div class="weekday">${w}</div>`).join("")}${"<span></span>".repeat(offset)}${cells}</div>
+      <p class="section-space">${link(calendarSource(month),"Consultar calendario argentino · GCatholic")}</p>
+    </section><div class="stack"><section class="card">
+      <div class="eyebrow">${h(opts.season||"Celebraciones")}</div><h2>${h(dateText(chosenDay,{day:"numeric",month:"long"}))}</h2>
+      <p class="muted">${h(dateLabel(chosenDay))}</p>
+      ${opts.options.map(e=>`<div class="song-row"><div><strong>${h(e.name)}</strong>
+        ${e.scope||e.rank?`<p class="muted">${h(e.scope??rankLabels[e.rank]??"")}</p>`:""}</div>
+        ${navlink(routeFor("armar",chosenDay,e.id,e.variant),"Armar","button small secondary")}</div>`).join("")}
+      ${!opts.covered?`<p class="notice">Calendario cargado para 2026 y 2027. Podés armar un programa manual para esta fecha.</p>`:""}
+    </section>${readings(chosenDay,opts.options[0],opts.options[0].kind==="navidad"?"dia":"")}</div></div>`;
+}
+function classification(song) {
+  if (!song.uses.length) return "Momentos pendientes de confirmar";
+  return song.uses.map(([c,m])=>[c==="*"?"":labels[c],m].filter(Boolean).join(" · ")).join(" / ");
+}
+function catalogResults() {
+  const found=sorted.filter(s=>matches(s.title,query)
+    && (!placeFilter||s.uses.some(([,part])=>part===placeFilter))
+    && (!celebrationFilter||s.uses.some(([kind])=>kind==="*"||kind===celebrationFilter)));
+  return `<p class="muted section-space">${found.length} ${found.length===1?"canto":"cantos"}</p>
+    <div class="catalog">${found.map(s=>`<article class="card song-card"><h2>${h(s.title)}</h2>
+      <p class="muted">${h(classification(s))}</p>
+      <div>${[...new Set(versions(s).map(v=>v.tone).filter(Boolean))].map(t=>`<span class="pill">${h(t)}</span>`).join("")}</div>
+      <div>${btn("song","Ver canto",val("song",s.id))}</div></article>`).join("")}</div>
+    ${found.length?"":"<p class='card'>No encontramos cantos con esos filtros.</p>"}`;
+}
+function catalog() {
+  return headings("Taller de Coro SJ","Cancionero","Buscá los cantos del coro por nombre, momento o celebración.",link(DRIVE,"Abrir Drive del coro"))+
+    `<section class="bottom-space">
+      <div class="filters">
+        ${label("Buscar canto",`<input type="search" id="search" value="${h(query)}" placeholder="Ej. Soy peregrino">`)}
+        ${label("Momento",pick("place-filter",option("","Todos",placeFilter)+allSlots.map(s=>option(s,s,placeFilter)).join("")))}
+        ${label("Celebración",pick("celebration-filter",option("","Todas",celebrationFilter)+Object.entries(labels).map(([k,n])=>option(k,n,celebrationFilter)).join("")))}
+      </div><div id="catalog-results">${catalogResults()}</div>
+    </section>`;
+}
+const itemsFor = current => (data.plans[current.id]?.items??[]).filter(row=>byId.has(row.song)&&templates[current.event.kind].includes(row.slot));
+function savePlan(current,items) {
+  data.plans[current.id]={day:current.day,event:current.event.id,variant:current.variant,items,changed:Date.now()};
+  save();
+}
+function slotCard(slot,current,items,i) {
+  const selected=items.filter(r=>r.slot===slot);
+  const songs=sorted.filter(s=>isSuggested(s,current.event.kind,slot));
+  return `<details class="slot" data-slot="${h(slot)}" ${openSlots.has(slot)||(!openSlots.size&&i===0)?"open":""}>
+    <summary>${h(slot)} <small>· ${selected.length?selected.length+" elegido"+(selected.length===1?"":"s"):songs.length+" sugerido"+(songs.length===1?"":"s")}</small></summary>
+    <div class="slot-body">
+      ${selected.map(row=>{
+        const song=byId.get(row.song);
+        return `<div class="song-row"><div>${btn("song",song.title,val("song",song.id)+" "+val("version",row.version),"secondary small")}
+          ${versions(song).length>1?`<label>Versión ${pick("v-"+row.id,versions(song).map((v,i)=>option(String(i),v.tone||"Tono sin indicar",String(row.version))).join(""))}</label>`:`<p class="muted">${h(tone(song,row.version))}</p>`}</div>
+          ${btn("remove","Quitar",val("item",row.id))}</div>`;
+      }).join("")}
+      ${songs.filter(s=>!selected.some(r=>r.song===s.id)).map(s=>{
+        const alt=validUses(s,current.event.kind).filter(p=>p!==slot);
+        return `<div class="song-row"><div><button class="song-button" data-do="song" ${val("song",s.id)}>${h(s.title)}</button>
+          ${alt.length?`<p class="muted">También se usa en ${h(alt.join(" y "))}.</p>`:""}</div>
+          ${btn("add","Agregar",val("song",s.id)+" "+val("slot",slot))}</div>`;
+      }).join("")}
+      ${!songs.length&&!selected.length?`<p class="empty">Todavía no hay cantos confirmados para este momento.</p>`:""}
+      ${btn("manual","Buscar en el cancionero",val("slot",slot))}
+    </div>
+  </details>`;
+}
+function builder(params) {
+  const current=chosen(params);
+  const {day,event,known,variant}=current;
+  const items=itemsFor(current);
+  const slots=templates[event.kind];
+  const unplaced=sorted.filter(s=>s.uses.some(([kind,part])=>kind===event.kind&&!part));
+  const opts=known.options.map(e=>option(e.id,e.name,event.id)).join("");
+  const custom=Object.entries(labels).map(([k,n])=>option("propia-"+k,n,event.id)).join("");
+  const target=routeFor("programa",day,event.id,variant);
+  return headings("Programa del coro","Armar misa","Elegí la celebración y los cantos para cada momento.",
+    navlink(target,"Ver programa"))+
+  `<div class="two-column"><div class="stack"><section class="card">
+    <div class="formgrid">
+      ${label("Fecha",dayInput("build-date",day))}
+      ${label("Celebración",pick("celebration",opts+`<optgroup label="Elegir otra celebración">${custom}</optgroup>`))}
+      ${variant?label("Misa de Navidad",pick("variant",Object.entries(christmas).map(([k,n])=>option(k,n,variant)).join(""))):""}
+    </div>
+    ${known.options.some(e=>e.scope)&&known.options.length>1?`<p class="notice">Hay una fecha propia y otras opciones en el calendario. Elegí la celebración que confirmó la parroquia.</p>`:""}
+    <h2 class="section-space">Cantos por momento</h2>
+    <div class="slots">${slots.map((s,i)=>slotCard(s,current,items,i)).join("")}</div>
+  </section></div><div class="stack">
+    ${readings(day,event,variant)}
+    <section class="card"><h3>Tu programa</h3><p class="muted card-date">${items.length} ${items.length===1?"canto elegido":"cantos elegidos"}. Se guarda en este navegador.</p>
+    <div class="actions section-space">${navlink(target,"Abrir programa","button small")}${btn("copy","Copiar para WhatsApp","", "secondary small")}</div></section>
+    ${unplaced.length?`<section class="card"><h3>Cantos de la celebración</h3>
+    <p class="muted card-date">El coro todavía tiene que confirmar en qué momento van.</p>
+    ${unplaced.map(s=>`<div class="song-row"><button class="song-button" data-do="song" ${val("song",s.id)}>${h(s.title)}</button></div>`).join("")}</section>`:""}
+    </div></div>`;
+}
+function versionDetails(song,index) {
+  const v=versions(song)[index]??versions(song)[0];
+  return `${v.chords?`<pre>${h(v.chords)}</pre>`:"<p class='empty'>Abrí el archivo del coro para consultar esta versión.</p>"}
+    <div class="actions">${link(v.url,"Abrir archivo del coro")}${link(v.audio,"Escuchar audio del coro")}</div>`;
+}
+function program(params) {
+  const current=chosen(params), {day,event,variant}=current;
+  const items=templates[event.kind].flatMap(s=>itemsFor(current).filter(r=>r.slot===s));
+  singer=Math.max(0,Math.min(singer,items.length-1));
+  const row=items[singer], song=row&&byId.get(row.song);
+  return headings("Programa del coro",event.name,dateLabel(day)+(variant?" · "+christmas[variant]:""),navlink(routeFor("armar",day,event.id,variant),"Editar programa","button secondary"))+
+    `<div class="two-column"><div class="stack">
+    <section class="card">
+      <h2>Orden de los cantos</h2>
+      ${items.length?items.map((r,i)=>`<div class="song-row"><div><strong>${h(byId.get(r.song).title)}</strong><p class="muted">${h(r.slot)} · ${h(tone(byId.get(r.song),r.version))}</p></div>${btn("sing","Abrir",val("index",i))}</div>`).join(""):`<p class="empty">Agregá un canto desde el armador para verlo acá.</p>`}
+      <div class="actions section-space">${btn("copy","Copiar para WhatsApp")}${btn("print","Imprimir programa")}</div>
+    </section>
+    ${song?`<section class="card" id="sing-card"><div class="eyebrow">${h(row.slot)} · ${singer+1} de ${items.length}</div><h2>${h(song.title)}</h2><p class="muted card-date">${h(tone(song,row.version))}</p>
+      ${versionDetails(song,row.version)}<div class="actions section-space">${btn("sing","Canto anterior",val("index",singer-1)+(singer===0?" disabled":""))}${btn("sing","Canto siguiente",val("index",singer+1)+(singer===items.length-1?" disabled":""),"small")}</div>
+    </section>`:""}</div>
+    ${readings(day,event,variant)}</div>`;
+}
+function render() {
+  const [page,params]=route();
+  document.querySelectorAll("nav a").forEach(a=>a.getAttribute("href")==="#"+page ? a.setAttribute("aria-current","page") : a.removeAttribute("aria-current"));
+  view.innerHTML=({inicio:home,calendario:calendarView,cancionero:catalog,armar:builder,programa:program}[page]??home)(params);
+}
+function dialogShow(title,content) {
+  dialog.innerHTML=`<header class="dialog-head"><h2>${h(title)}</h2>${btn("close","Cerrar")}</header>${content}`;
+  if(!dialog.open)dialog.showModal();
+}
+function songDialog(song,index=0) {
+  const options=versions(song).map((v,i)=>option(String(i),v.tone||"Tono sin indicar",String(index))).join("");
+  dialogShow(song.title,`<p class="muted">${h(classification(song))}</p>
+    <div class="section-space">${label("Tono o versión",`<select id="song-version" ${val("song",song.id)}>${options}</select>`)}</div>
+    ${versionDetails(song,index)}<details class="section-space"><summary>Agregar otro tono</summary>
+      <form id="version-form" class="stack section-space" ${val("song",song.id)}>
+        ${label("Tono",'<input name="tone" required maxlength="40" placeholder="Ej. Re mayor">')}
+        ${label("Letra y acordes",'<textarea name="chords" maxlength="15000" required placeholder="Pegá acá la versión del coro"></textarea>')}
+        <div><button class="button" type="submit">Guardar versión</button></div>
+      </form></details>`);
+}
+function manualResults(slot,q,current) {
+  const existing=itemsFor(current).filter(r=>r.slot===slot);
+  return sorted.filter(s=>matches(s.title,q)&&!existing.some(r=>r.song===s.id)).slice(0,20).map(s=>`<div class="song-row">
+    <div><strong>${h(s.title)}</strong><p class="muted">${h(isSuggested(s,current.event.kind,slot)?"Sugerido para este momento":classification(s))}</p></div>
+    ${btn("add","Agregar",val("song",s.id)+" "+val("slot",slot))}</div>`).join("")||"<p class='empty'>No encontramos cantos.</p>";
+}
+function rememberSlots() {
+  openSlots=new Set([...view.querySelectorAll(".slot[open]")].map(el=>el.dataset.slot));
+}
+function add(current,song,slot) {
+  const items=itemsFor(current);
+  if(items.some(r=>r.song===song.id&&r.slot===slot))return;
+  const previous=items.find(r=>r.song===song.id);
+  if(previous){
+    dialogShow("Este canto ya está en el programa",`<p>${h(song.title)} ya figura en ${h(previous.slot)}. Podés usarlo también en ${h(slot)}.</p>
+      <div class="actions section-space">${btn("confirm-add","Agregar también",val("song",song.id)+" "+val("slot",slot),"small")}${btn("close","Cancelar")}</div>`);
+    return;
+  }
+  addConfirmed(current,song,slot);
+}
+function addConfirmed(current,song,slot) {
+  rememberSlots();
+  openSlots.add(slot);
+  savePlan(current,[...itemsFor(current),{id:crypto.randomUUID(),song:song.id,slot,version:0}]);
+  if(dialog.open)dialog.close();
+  render();
+  announce(song.title+" agregado.");
+}
+async function copyProgram(current) {
+  const {day,event,variant}=current;
+  const items=templates[event.kind].flatMap(s=>itemsFor(current).filter(r=>r.slot===s));
+  if(!items.length){announce("Agregá al menos un canto al programa.");return;}
+  const text=[event.name+(variant?" · "+christmas[variant]:""),dateLabel(day),"Santa Juana de Arco · Ciudadela","",
+    ...items.map(r=>{const s=byId.get(r.song);const t=versions(s)[r.version]?.tone;return r.slot+" — "+s.title+(t?" ("+t+")":"");})].join("\n");
+  try { await navigator.clipboard.writeText(text); announce("Programa copiado para compartir."); }
+  catch { dialogShow("Copiar programa",`<textarea readonly aria-label="Programa del coro">${h(text)}</textarea>`); }
+}
+document.addEventListener("click",async event=>{
+  const b=event.target.closest("[data-do]");
+  if(!b)return;
+  const a=b.dataset;
+  const [,params]=route();
+  const current=chosen(params);
+  const song=byId.get(a.song);
+  if(a.do==="prev-month"||a.do==="next-month"){month=monthShift(month,a.do==="prev-month"?-1:1); chosenDay=month;render();}
+  if(a.do==="day"){chosenDay=a.date;render();view.querySelector('[aria-pressed="true"]')?.focus();}
+  if(a.do==="song"&&song)songDialog(song,+a.version||0);
+  if(a.do==="close")dialog.close();
+  if(a.do==="manual"){
+    dialogShow(a.slot,`<label>Buscar en el cancionero<input type="search" id="manual-search" ${val("slot",a.slot)} placeholder="Nombre del canto"></label>
+      <div id="manual-results">${manualResults(a.slot,"",current)}</div>`);
+    dialog.querySelector("#manual-search").focus();
+  }
+  if(a.do==="add"&&song)add(current,song,a.slot);
+  if(a.do==="confirm-add"&&song)addConfirmed(current,song,a.slot);
+  if(a.do==="remove"){rememberSlots();savePlan(current,itemsFor(current).filter(r=>r.id!==a.item));render();announce("Canto quitado.");}
+  if(a.do==="copy")await copyProgram(current);
+  if(a.do==="print")window.print();
+  if(a.do==="sing"){singer=+a.index;render();view.querySelector("#sing-card")?.scrollIntoView({block:"start"});}
+});
+document.addEventListener("input",event=>{
+  const el=event.target;
+  if(el.id==="search"){query=el.value;document.querySelector("#catalog-results").innerHTML=catalogResults();}
+  if(el.id==="manual-search"){const [,p]=route();dialog.querySelector("#manual-results").innerHTML=manualResults(el.dataset.slot,el.value,chosen(p));}
+});
+document.addEventListener("change",event=>{
+  const el=event.target;
+  const [,params]=route();
+  const current=chosen(params);
+  if(el.id==="place-filter"||el.id==="celebration-filter"){
+    if(el.id==="place-filter")placeFilter=el.value; else celebrationFilter=el.value;
+    document.querySelector("#catalog-results").innerHTML=catalogResults();
+  }
+  if(el.id==="build-date"&&el.validity.valid)location.hash=routeFor("armar",el.value);
+  if(el.id==="celebration")location.hash=routeFor("armar",current.day,el.value);
+  if(el.id==="variant")location.hash=routeFor("armar",current.day,current.event.id,el.value);
+  if(el.id==="song-version")songDialog(byId.get(el.dataset.song),+el.value);
+  if(el.id.startsWith("v-")){
+    const id=el.id.slice(2);
+    savePlan(current,itemsFor(current).map(r=>r.id===id?{...r,version:+el.value}:r));
+    announce("Tono actualizado.");
+  }
+});
+dialog.addEventListener("submit",event=>{
+  if(event.target.id!=="version-form")return;
+  event.preventDefault();
+  const song=byId.get(event.target.dataset.song),f=new FormData(event.target);
+  const tone=f.get("tone").trim(), chords=f.get("chords").trim();
+  if(!tone||!chords){announce("Completá el tono y los acordes.");return;}
+  data.versions[song.id]=[...(data.versions[song.id]??[]),{tone,chords,url:"",audio:""}];
+  const saved=save();
+  songDialog(song,versions(song).length-1);
+  if(saved)announce("Versión guardada en este navegador.");
+});
+window.addEventListener("hashchange",()=>{openSlots=new Set();singer=0;render();window.scrollTo(0,0);});
+render();

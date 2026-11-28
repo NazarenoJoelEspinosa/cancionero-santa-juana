@@ -1,2 +1,9 @@
-# cancionero-santa-juana
-Calendario litúrgico, lecturas y armador de misas de Santa Juana de Arco, Ciudadela.
+# Cancionero Santa Juana
+
+Calendario, lecturas y armador de misas del coro de Santa Juana de Arco, en Ciudadela, Diócesis de San Martín.
+
+El proyecto es una web estática. Para probar el código en tu computadora, serví esta carpeta con un servidor HTTP. Por ejemplo, con Python instalado, ejecutá `python -m http.server 8000` y abrí `http://localhost:8000`.
+
+Los programas y los tonos agregados se guardan en el navegador. Las referencias disponibles se muestran junto a sus fuentes de consulta.
+
+Portada: [Juana de Arco](https://www.metmuseum.org/es/art/collection/search/435621), Jules Bastien-Lepage, 1879. [Reproducción de dominio público](https://commons.wikimedia.org/wiki/File:Jules_Bastien-Lepage,_1879_-_Jeanne_d%27Arc.jpg). Calendario argentino de [GCatholic](https://gcatholic.org/calendar/2027/AR-es).

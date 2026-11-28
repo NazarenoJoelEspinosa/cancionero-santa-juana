@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="es-AR">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Calendario, lecturas y cancionero del coro de Santa Juana de Arco, Ciudadela.">
+    <title>Cancionero Santa Juana</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="styles.css">
+    <script type="module" src="app.mjs"></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Ir al contenido</a>
+    <header class="topbar">
+      <div class="frame topinner">
+        <a class="brand" href="#inicio" aria-label="Inicio de Cancionero Santa Juana"><span class="crest" aria-hidden="true">⚜</span><span>Cancionero <strong>Santa Juana</strong></span></a>
+        <nav aria-label="Navegación principal">
+          <a href="#inicio">Inicio</a><a href="#calendario">Calendario</a><a href="#cancionero">Cancionero</a>
+        </nav>
+        <a href="#armar" class="button topaction"><span aria-hidden="true">＋</span> Armar misa</a>
+      </div>
+    </header>
+    <main id="main" class="frame">
+      <div id="view"></div>
+    </main>
+    <footer class="frame footer">
+      <div><strong>Cancionero Santa Juana</strong><br>Ciudadela · Diócesis de San Martín</div>
+      <div><a href="https://www.metmuseum.org/es/art/collection/search/435621" target="_blank" rel="noopener">Imagen de Santa Juana · The Met</a></div>
+    </footer>
+    <dialog id="dialog"></dialog>
+    <div id="toast" role="status" aria-live="polite"></div>
+    <noscript>Activá JavaScript para usar el cancionero.</noscript>
+  </body>
+</html>
