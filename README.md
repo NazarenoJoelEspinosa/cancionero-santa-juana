@@ -2,6 +2,16 @@
 
 Calendario, lecturas y armador de misas del coro de Santa Juana de Arco, en Ciudadela, Diócesis de San Martín.
 
+## Cómo abrir el cancionero
+
+1. Abrí [Cancionero_Santa_Juana.html](Cancionero_Santa_Juana.html) en GitHub y tocá **Download raw file** (ícono de descarga).
+2. Abrí el archivo descargado en Chrome o Edge.
+3. Tocá **Administración** al pie del cancionero.
+
+GitHub muestra los archivos del repositorio. El navegador ejecuta la aplicación al abrir el HTML descargado.
+
+## Código fuente
+
 El proyecto es una web estática. Para probar el código en tu computadora, serví esta carpeta con un servidor HTTP. Por ejemplo, con Python instalado, ejecutá `python -m http.server 8000` y abrí `http://localhost:8000`.
 
 Los programas y los tonos agregados se guardan en el navegador. Las referencias disponibles se muestran junto a sus fuentes de consulta.
