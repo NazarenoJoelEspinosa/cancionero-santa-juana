@@ -41,11 +41,12 @@ export function parseBackup(raw) {
     /^\d{4}-\d{2}-\d{2}$/.test(plan.day)&&validText(plan.event,100)&&validText(plan.variant,20)&&
     key===[plan.day,plan.event,plan.variant].join("|")&&Number.isFinite(plan.changed)&&
     Array.isArray(plan.items)&&plan.items.every(row=>record(row)&&idPattern.test(row.id)&&idPattern.test(row.song)&&
-      allSlots.includes(row.slot)&&Number.isSafeInteger(row.version)&&row.version>=0));
+      allSlots.includes(row.slot)&&Number.isSafeInteger(row.version)&&row.version>=0&&
+      (row.steps===undefined||(Number.isInteger(row.steps)&&Math.abs(row.steps)<=12))));
   if(!songsOk||!versionsOk||!tonesOk||!plansOk)throw new Error("La copia tiene cantos, tonos o programas con datos inválidos.");
   return {
     plans:Object.fromEntries(Object.entries(plans).map(([key,{day,event,variant,changed,items}])=>
-      [key,{day,event,variant,changed,items:items.map(({id,song,slot,version})=>({id,song,slot,version}))}])),
+      [key,{day,event,variant,changed,items:items.map(({id,song,slot,version,steps})=>({id,song,slot,version,steps}))}])),
     versions,
     songEdits:Object.fromEntries(Object.entries(songEdits).map(([id,{title,hidden,uses}])=>[id,{title,hidden,uses}])),
     toneEdits,

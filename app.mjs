@@ -1,6 +1,7 @@
 import {repertoire} from "./songs.mjs";
 import {mountAdmin, safeUrl} from "./admin.mjs";
 import {checkProgram} from "./shared.mjs";
+import {transposeScore,shiftedTone} from "./music.mjs";
 import {
   labels, templates, allSlots, christmas, today, shift, monthShift, dateText, dateLabel,
   calendarSource, dayOptions, upcoming, readingsFor, normalize, isSuggested, validUses,
@@ -23,6 +24,7 @@ let singer = 0;
 let notificationTimeout;
 let remoteCatalog;
 let sharedProgram;
+let scrollFrame=0;
 let data;
 try { data = JSON.parse(localStorage.getItem(key) || "{}"); } catch { data = {}; }
 data = {plans:{},versions:{},songEdits:{},toneEdits:{},...data};
@@ -40,7 +42,7 @@ const matches = (s,q) => normalize(s).includes(normalize(q));
 let sorted;
 let byId;
 const versions = song => [...song.versions,...(data.versions[song.id]??[])].map((v,i)=>data.toneEdits[song.id]?.[i]??v);
-const tone = (song,index) => versions(song)[index]?.tone || "Tono sin indicar";
+const tone = (song,index,steps=0) => shiftedTone(versions(song)[index]?.tone,steps);
 const catalogFields = ({songEdits,versions,toneEdits}) => ({songEdits,versions,toneEdits});
 const canConnect = /^https?:$/.test(location.protocol);
 const activeDate = value => /^\d{4}-\d{2}-\d{2}$/.test(value??"") && Number.isFinite(Date.parse(value)) ? value : today();
@@ -178,8 +180,9 @@ function slotCard(slot,current,items,i) {
     <div class="slot-body">
       ${selected.map(row=>{
         const song=byId.get(row.song);
-        return `<div class="song-row"><div>${btn("song",song.title,val("song",song.id)+" "+val("version",row.version),"secondary small")}
-          ${versions(song).length>1?`<label>Versión ${pick("v-"+row.id,versions(song).map((v,i)=>option(String(i),v.tone||"Tono sin indicar",String(row.version))).join(""))}</label>`:`<p class="muted">${h(tone(song,row.version))}</p>`}</div>
+        return `<div class="song-row"><div>${btn("song",song.title,val("song",song.id)+" "+val("version",row.version)+" "+val("item",row.id),"secondary small")}
+          ${versions(song).length>1?`<label>Versión ${pick("v-"+row.id,versions(song).map((v,i)=>option(String(i),v.tone||"Tono sin indicar",String(row.version))).join(""))}</label>`:""}
+          <p class="muted">${h(tone(song,row.version,row.steps))}</p></div>
           ${btn("remove","Quitar",val("item",row.id))}</div>`;
       }).join("")}
       ${songs.filter(s=>!selected.some(r=>r.song===s.id)).map(s=>{
@@ -222,10 +225,57 @@ function builder(params) {
     ${unplaced.map(s=>`<div class="song-row"><button class="song-button" data-do="song" ${val("song",s.id)}>${h(s.title)}</button></div>`).join("")}</section>`:""}
     </div></div>`;
 }
-function versionDetails(song,index) {
+function versionDetails(song,index,steps=0,item="") {
   const v=versions(song)[index]??versions(song)[0];
   if(!v)return "<p class='empty'>Este canto todavía no tiene acordes ni audio cargados.</p>";
-  return `${scoreMarkup(v.chords)}${v.audio&&!v.audio.includes("drive.google.com")?`<div class="actions">${link(v.audio,"Escuchar audio del coro")}</div>`:""}`;
+  const attrs=[val("song",song.id),val("index",index),val("steps",steps),val("item",item)].join(" ");
+  return `<div class="score-player" ${attrs}>
+    ${v.chords?.trim()?`<div class="actions score-tools" aria-label="Controles del canto">
+      ${btn("lower-tone","− ½ tono")}${btn("raise-tone","+ ½ tono")}${btn("reset-tone","Tono original")}
+      <strong class="score-tone" aria-live="polite">${h(tone(song,index,steps))}</strong>
+      ${btn("scroll-score","Desplazar",'aria-pressed="false"')}${label("Velocidad",'<select class="score-speed"><option value="18">Lenta</option><option value="32" selected>Media</option><option value="53">Rápida</option></select>')}
+    </div>`:""}${scoreMarkup(transposeScore(v.chords,steps))}
+    ${v.audio&&!v.audio.includes("drive.google.com")?`<div class="actions">${link(v.audio,"Escuchar audio del coro")}</div>`:""}
+  </div>`;
+}
+function stopScroll() {
+  cancelAnimationFrame(scrollFrame);
+  scrollFrame=0;
+  document.querySelector('[data-do="scroll-score"][aria-pressed="true"]')?.setAttribute("aria-pressed","false");
+  for(const b of document.querySelectorAll('[data-do="scroll-score"]'))b.textContent="Desplazar";
+}
+function toggleScroll(button,player) {
+  if(scrollFrame){stopScroll();return;}
+  const container=player.closest("dialog")??document.scrollingElement;
+  const speed=player.querySelector(".score-speed");
+  let last,top=container.scrollTop,expected=container.scrollTop;
+  button.setAttribute("aria-pressed","true");
+  button.textContent="Pausar";
+  function tick(now) {
+    if(!button.isConnected||!container.isConnected){stopScroll();return;}
+    if(Math.abs(container.scrollTop-expected)>3)top=container.scrollTop;
+    if(last!==undefined)top+=Math.min(50,now-last)*Number(speed.value)/1000;
+    last=now;
+    container.scrollTop=top;
+    expected=container.scrollTop;
+    if(container.scrollHeight-container.clientHeight-expected<=1){stopScroll();return;}
+    scrollFrame=requestAnimationFrame(tick);
+  }
+  scrollFrame=requestAnimationFrame(tick);
+}
+function changeTone(action,player,current) {
+  const {song:id,index,item}=player.dataset;
+  const song=byId.get(id);
+  const steps=action==="reset-tone"?0:Math.max(-12,Math.min(12,Number(player.dataset.steps)+(action==="raise-tone"?1:-1)));
+  player.dataset.steps=steps;
+  player.querySelector(".score-tone").textContent=tone(song,index,steps);
+  player.querySelector(".song-score").textContent=transposeScore(versions(song)[index].chords,steps);
+  if(item) {
+    const items=itemsFor(current);
+    savePlan(current,items.map(row=>row.id===item?{...row,steps}:row));
+    const text=view.querySelector('[data-tone-item="'+CSS.escape(item)+'"]');
+    if(text)text.textContent=items.find(row=>row.id===item).slot+" · "+tone(song,index,steps);
+  }
 }
 const scoreMarkup = score => score?.trim()?`<pre class="song-score">${h(score)}</pre>`:"<p class='empty'>Letra y acordes pendientes de cargar en Administración.</p>";
 function snapshot(current) {
@@ -237,7 +287,7 @@ function snapshot(current) {
     refs:readingsFor(day,event,variant).refs,
     songs:templates[event.kind].flatMap(slot=>items.filter(row=>row.slot===slot).map(row=>{
       const song=byId.get(row.song);
-      return {title:song.title,slot,tone:tone(song,row.version),score:versions(song)[row.version]?.chords??""};
+      return {title:song.title,slot,tone:tone(song,row.version,row.steps),score:transposeScore(versions(song)[row.version]?.chords,row.steps)};
     })),
   };
 }
@@ -265,16 +315,17 @@ function program(params) {
     `<div class="two-column"><div class="stack">
     <section class="card">
       <h2>Orden de los cantos</h2>
-      ${items.length?items.map((r,i)=>`<div class="song-row"><div><strong>${h(byId.get(r.song).title)}</strong><p class="muted">${h(r.slot)} · ${h(tone(byId.get(r.song),r.version))}</p></div>${btn("sing","Abrir",val("index",i))}</div>`).join(""):`<p class="empty">Agregá un canto desde el armador para verlo acá.</p>`}
+      ${items.length?items.map((r,i)=>`<div class="song-row"><div><strong>${h(byId.get(r.song).title)}</strong><p class="muted" ${val("tone-item",r.id)}>${h(r.slot)} · ${h(tone(byId.get(r.song),r.version,r.steps))}</p></div>${btn("sing","Abrir",val("index",i))}</div>`).join(""):`<p class="empty">Agregá un canto desde el armador para verlo acá.</p>`}
       <div class="actions section-space">${btn("whatsapp","Enviar por WhatsApp","","small")}${btn("copy","Copiar programa")}
         ${navlink(routeFor("imprimir",day,event.id,variant),"Imprimir misa completa","button small secondary")}</div>
     </section>
-    ${song?`<section class="card" id="sing-card"><div class="eyebrow">${h(row.slot)} · ${singer+1} de ${items.length}</div><h2>${h(song.title)}</h2><p class="muted card-date">${h(tone(song,row.version))}</p>
-      ${versionDetails(song,row.version)}<div class="actions section-space">${btn("sing","Canto anterior",val("index",singer-1)+(singer===0?" disabled":""))}${btn("sing","Canto siguiente",val("index",singer+1)+(singer===items.length-1?" disabled":""),"small")}</div>
+    ${song?`<section class="card" id="sing-card"><div class="eyebrow">${h(row.slot)} · ${singer+1} de ${items.length}</div><h2>${h(song.title)}</h2>
+      ${versionDetails(song,row.version,row.steps,row.id)}<div class="actions section-space">${btn("sing","Canto anterior",val("index",singer-1)+(singer===0?" disabled":""))}${btn("sing","Canto siguiente",val("index",singer+1)+(singer===items.length-1?" disabled":""),"small")}</div>
     </section>`:""}</div>
     ${readings(day,event,variant)}</div>`;
 }
 function render() {
+  if(!dialog.open)stopScroll();
   const [page,params]=route();
   byId=new Map(repertoire.map(song=>[song.id,{...song,...data.songEdits[song.id]}]));
   for(const [id,edit] of Object.entries(data.songEdits)) {
@@ -291,14 +342,15 @@ function render() {
     compartir:()=>sharedProgram?completeProgram(sharedProgram):'<p class="card section-space" role="status">Cargando programa compartido…</p>'}[page]??home)(params);
 }
 function dialogShow(title,content) {
+  stopScroll();
   dialog.innerHTML=`<header class="dialog-head"><h2>${h(title)}</h2>${btn("close","Cerrar")}</header>${content}`;
   if(!dialog.open)dialog.showModal();
 }
-function songDialog(song,index=0) {
+function songDialog(song,index=0,row) {
   const options=versions(song).map((v,i)=>option(String(i),v.tone||"Tono sin indicar",String(index))).join("");
   dialogShow(song.title,`<p class="muted">${h(classification(song))}</p>
     <div class="section-space">${label("Tono o versión",`<select id="song-version" ${val("song",song.id)}>${options}</select>`)}</div>
-    ${versionDetails(song,index)}<details class="section-space"><summary>Agregar otro tono</summary>
+    ${versionDetails(song,index,index===row?.version?row.steps:0,index===row?.version?row.id:"")}<details class="section-space"><summary>Agregar otro tono</summary>
       <form id="version-form" class="stack section-space" ${val("song",song.id)}>
         ${label("Tono",'<input name="tone" required maxlength="40" placeholder="Ej. Re mayor">')}
         ${label("Letra y acordes",'<textarea name="chords" maxlength="15000" required placeholder="Pegá acá la versión del coro"></textarea>')}
@@ -338,7 +390,7 @@ async function copyProgram(current) {
   const items=templates[event.kind].flatMap(s=>itemsFor(current).filter(r=>r.slot===s));
   if(!items.length){announce("Agregá al menos un canto al programa.");return;}
   const text=[event.name+(variant?" · "+christmas[variant]:""),dateLabel(day),"Santa Juana de Arco · Ciudadela","",
-    ...items.map(r=>{const s=byId.get(r.song);const t=versions(s)[r.version]?.tone;return r.slot+" — "+s.title+(t?" ("+t+")":"");})].join("\n");
+    ...snapshot(current).songs.map(s=>s.slot+" — "+s.title+(s.tone==="Tono sin indicar"?"":" ("+s.tone+")"))].join("\n");
   try { await navigator.clipboard.writeText(text); announce("Programa copiado para compartir."); }
   catch { dialogShow("Copiar programa",`<textarea readonly aria-label="Programa del coro">${h(text)}</textarea>`); }
 }
@@ -414,7 +466,10 @@ document.addEventListener("click",async event=>{
   const song=byId.get(a.song);
   if(a.do==="prev-month"||a.do==="next-month"){month=monthShift(month,a.do==="prev-month"?-1:1); chosenDay=month;render();}
   if(a.do==="day"){chosenDay=a.date;render();view.querySelector('[aria-pressed="true"]')?.focus();}
-  if(a.do==="song"&&song)songDialog(song,+a.version||0);
+  const player=b.closest(".score-player");
+  if(player&&["lower-tone","raise-tone","reset-tone"].includes(a.do))changeTone(a.do,player,current);
+  if(player&&a.do==="scroll-score")toggleScroll(b,player);
+  if(a.do==="song"&&song)songDialog(song,+a.version||0,itemsFor(current).find(row=>row.id===a.item));
   if(a.do==="close")dialog.close();
   if(a.do==="manual"){
     dialogShow(a.slot,`<label>Buscar en el cancionero<input type="search" id="manual-search" ${val("slot",a.slot)} placeholder="Nombre del canto"></label>
@@ -445,10 +500,10 @@ document.addEventListener("change",event=>{
   if(el.id==="build-date"&&el.validity.valid)location.hash=routeFor("armar",el.value);
   if(el.id==="celebration")location.hash=routeFor("armar",current.day,el.value);
   if(el.id==="variant")location.hash=routeFor("armar",current.day,current.event.id,el.value);
-  if(el.id==="song-version")songDialog(byId.get(el.dataset.song),+el.value);
+  if(el.id==="song-version")songDialog(byId.get(el.dataset.song),+el.value,itemsFor(current).find(row=>row.id===dialog.querySelector(".score-player")?.dataset.item));
   if(el.id.startsWith("v-")){
     const id=el.id.slice(2);
-    savePlan(current,itemsFor(current).map(r=>r.id===id?{...r,version:+el.value}:r));
+    savePlan(current,itemsFor(current).map(r=>r.id===id?{...r,version:+el.value,steps:0}:r));
     announce("Tono actualizado.");
   }
 });
@@ -463,7 +518,8 @@ dialog.addEventListener("submit",event=>{
   songDialog(song,versions(song).length-1);
   if(saved)announce("Versión guardada en este navegador.");
 });
-window.addEventListener("hashchange",()=>{openSlots=new Set();singer=0;sharedProgram=null;render();void loadShared();window.scrollTo(0,0);});
+dialog.addEventListener("close",stopScroll);
+window.addEventListener("hashchange",()=>{stopScroll();openSlots=new Set();singer=0;sharedProgram=null;render();void loadShared();window.scrollTo(0,0);});
 render();
 void loadShared();
 void loadCatalog();

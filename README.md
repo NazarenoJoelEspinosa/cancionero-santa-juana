@@ -14,6 +14,18 @@ Entrá en **Administración**, al pie de la web, para agregar cantos, editar sus
 
 Con el servidor activo, **Enviar por WhatsApp** guarda en SQLite una copia del programa y prepara un enlace para enviarlo. Para abrirlo desde otros teléfonos, el servidor debe estar disponible desde esos equipos. El HTML descargable permite enviar el orden de cantos y adjuntar manualmente el PDF desde WhatsApp.
 
+## Tono y desplazamiento
+
+Cada canto con acordes tiene botones para subir o bajar de a un semitono y recuperar el tono original. En el programa, el cambio se guarda para ese canto y se aplica al imprimir o compartir. Se reconocen acordes en líneas propias y entre corchetes, en cifrado latino o americano. **Desplazar** mueve la letra con tres velocidades y se puede pausar.
+
+## Usar Supabase
+
+1. En el editor SQL del proyecto, ejecutá [supabase.sql](supabase.sql). Crea dos tablas propias del cancionero con acceso reservado al servidor.
+2. Configurá en el servidor `SUPABASE_URL` con la URL HTTPS del proyecto y `SUPABASE_SECRET_KEY` con una clave secreta del proyecto. Cargá la clave como variable privada del alojamiento.
+3. Reiniciá el servidor. Con las dos variables configuradas, el catálogo publicado y las nuevas misas compartidas se guardan en Supabase. Sin esas variables, se usa SQLite local.
+
+Si ya editaste cantos en la versión descargable, podés descargar su copia JSON, restaurarla en la web alojada y publicar el catálogo desde Administración. Las misas guardadas con enlaces SQLite anteriores permanecen en esa base.
+
 ## Servidor de la parroquia
 
 - Definí `CANCIONERO_ADMIN_KEY` en el alojamiento para habilitar **Publicar cancionero**. Usá HTTPS y guardá la clave como variable privada del servidor.
