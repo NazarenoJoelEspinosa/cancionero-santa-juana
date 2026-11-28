@@ -1,4 +1,5 @@
 import {repertoire} from "./songs.mjs";
+import {mountAdmin, safeUrl} from "./admin.mjs";
 import {
   labels, templates, allSlots, christmas, today, shift, monthShift, dateText, dateLabel,
   calendarSource, dayOptions, upcoming, readingsFor, normalize, isSuggested, validUses,
@@ -21,10 +22,10 @@ let singer = 0;
 let notificationTimeout;
 let data;
 try { data = JSON.parse(localStorage.getItem(key) || "{}"); } catch { data = {}; }
-data = {plans:{},versions:{},...data};
+data = {plans:{},versions:{},songEdits:{},toneEdits:{},...data};
 
 const h = value => String(value ?? "").replace(/[&<>"']/g,x=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[x]));
-const link = (url,title) => url ? `<a class="textlink" href="${h(url)}" target="_blank" rel="noopener">${h(title)}</a>` : "";
+const link = (url,title) => safeUrl(url) ? `<a class="textlink" href="${h(url)}" target="_blank" rel="noopener">${h(title)}</a>` : "";
 const btn = (action,title,attrs="",style="secondary small") => `<button class="button ${style}" type="button" data-do="${action}" ${attrs}>${h(title)}</button>`;
 const option = (value,title,selected) => `<option value="${h(value)}" ${value===selected?"selected":""}>${h(title)}</option>`;
 const pick = (name,content) => `<select id="${name}">${content}</select>`;
@@ -33,9 +34,9 @@ const dayInput = (id,day) => `<input id="${id}" type="date" min="1900-01-01" max
 const navlink = (route,title,style="button") => `<a class="${style}" href="#${h(route)}">${h(title)}</a>`;
 const val = (s,t) => `data-${s}="${h(t)}"`;
 const matches = (s,q) => normalize(s).includes(normalize(q));
-const sorted = [...repertoire].sort((a,b)=>a.title.localeCompare(b.title,"es"));
-const byId = new Map(sorted.map(s=>[s.id,s]));
-const versions = song => [...song.versions,...(data.versions[song.id]??[])];
+let sorted;
+let byId;
+const versions = song => [...song.versions,...(data.versions[song.id]??[])].map((v,i)=>data.toneEdits[song.id]?.[i]??v);
 const tone = (song,index) => versions(song)[index]?.tone || "Tono sin indicar";
 const activeDate = value => /^\d{4}-\d{2}-\d{2}$/.test(value??"") && Number.isFinite(Date.parse(value)) ? value : today();
 const route = () => {
@@ -53,8 +54,8 @@ function announce(message) {
   clearTimeout(notificationTimeout);
   notificationTimeout=setTimeout(()=>toast.textContent="",3400);
 }
-function save() {
-  try { localStorage.setItem(key,JSON.stringify(data)); return true; }
+function save(next=data) {
+  try { localStorage.setItem(key,JSON.stringify(next)); data=next; return true; }
   catch { announce("No se pudo guardar en este navegador."); return false; }
 }
 function chosen(params) {
@@ -218,6 +219,7 @@ function builder(params) {
 }
 function versionDetails(song,index) {
   const v=versions(song)[index]??versions(song)[0];
+  if(!v)return "<p class='empty'>Este canto todavía no tiene acordes ni audio cargados.</p>";
   return `${v.chords?`<pre>${h(v.chords)}</pre>`:"<p class='empty'>Abrí el archivo del coro para consultar esta versión.</p>"}
     <div class="actions">${link(v.url,"Abrir archivo del coro")}${link(v.audio,"Escuchar audio del coro")}</div>`;
 }
@@ -240,7 +242,16 @@ function program(params) {
 }
 function render() {
   const [page,params]=route();
+  byId=new Map(repertoire.map(song=>[song.id,{...song,...data.songEdits[song.id]}]));
+  for(const [id,edit] of Object.entries(data.songEdits)) {
+    if(!byId.has(id))byId.set(id,{id,versions:[],...edit});
+  }
+  sorted=[...byId.values()].filter(song=>!song.hidden).sort((a,b)=>a.title.localeCompare(b.title,"es"));
   document.querySelectorAll("nav a").forEach(a=>a.getAttribute("href")==="#"+page ? a.setAttribute("aria-current","page") : a.removeAttribute("aria-current"));
+  if(page==="admin") {
+    mountAdmin(view,{params,h,normalize,byId,versions,data,save,render,announce});
+    return;
+  }
   view.innerHTML=({inicio:home,calendario:calendarView,cancionero:catalog,armar:builder,programa:program}[page]??home)(params);
 }
 function dialogShow(title,content) {

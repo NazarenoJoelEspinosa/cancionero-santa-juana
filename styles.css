@@ -112,6 +112,16 @@ textarea { min-height: 160px; font-family: ui-monospace, monospace; }
 .pill { display: inline-block; margin: 1px 4px 1px 0; border-radius: 999px; padding: 2px 8px; background: #f1ecdf; color: #644a28; font-size: .79rem; }
 .empty { padding-block: 10px; color: var(--muted); }
 .footer { margin-top: 30px; border-top: 1px solid var(--border); display: flex; justify-content: space-between; gap: 16px; padding-block: 22px; color: var(--muted); font-size: .86rem; }
+.admin-results { max-height: 24rem; overflow: auto; list-style: none; padding: 0; margin: 0; }
+.admin-results li + li { border-top: 1px solid var(--border); }
+.admin-results a { display: block; padding: .45rem .45rem; text-underline-offset: .2em; }
+.admin-results a[aria-current] { background: #f1ecdf; font-weight: 700; }
+.admin-fieldset { min-width: 0; border: 1px solid var(--border); border-radius: 8px; padding: .75rem; }
+.admin-fieldset legend { font-weight: 650; padding: 0 .35rem; }
+.admin-use { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)) auto; align-items: end; gap: 8px; margin-bottom: .65rem; }
+.admin-check { display: flex; align-items: flex-start; gap: .55rem; }
+.admin-check input { min-height: auto; width: auto; margin-top: .25rem; }
+@media (max-width: 560px) { .admin-use { grid-template-columns: 1fr; } .admin-use button { justify-self: start; } }
 dialog { width: min(620px, calc(100% - 28px)); max-height: 90vh; color: var(--ink); border: 1px solid var(--border); border-radius: 13px; background: var(--white); padding: 22px; }
 dialog::backdrop { background: #0b192c9c; }
 .dialog-head { display: flex; align-items: start; gap: 12px; justify-content: space-between; margin-bottom: 12px; }
