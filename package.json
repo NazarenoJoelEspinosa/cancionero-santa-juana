@@ -1,1 +1,10 @@
-ewogICJuYW1lIjogImNhbmNpb25lcm8tc2FudGEtanVhbmEiLAogICJwcml2YXRlIjogdHJ1ZSwKICAiZW5naW5lcyI6IHsgIm5vZGUiOiAiMjQueCIgfSwKICAic2NyaXB0cyI6IHsgInN0YXJ0IjogIm5vZGUgc2VydmVyLm1qcyIgfQp9Cg==
+{
+  "name": "cancionero-santa-juana",
+  "private": true,
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "start": "node server.mjs"
+  }
+}
