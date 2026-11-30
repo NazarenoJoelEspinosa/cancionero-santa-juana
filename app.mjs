@@ -170,8 +170,8 @@ function catalog() {
 }
 const itemsFor = current => (data.plans[current.id]?.items??[]).filter(row=>byId.has(row.song)&&templates[current.event.kind].includes(row.slot));
 function savePlan(current,items) {
-  data.plans[current.id]={day:current.day,event:current.event.id,variant:current.variant,items,changed:Date.now()};
-  save();
+  const plan={day:current.day,event:current.event.id,variant:current.variant,items,changed:Date.now()};
+  return save({...data,plans:{...data.plans,[current.id]:plan}});
 }
 function slotCard(slot,current,items,i) {
   const selected=items.filter(r=>r.slot===slot);
@@ -197,6 +197,26 @@ function slotCard(slot,current,items,i) {
     </div>
   </details>`;
 }
+function savedMasses(current) {
+  return Object.entries(data.plans).filter(([id,plan])=>id!==current.id&&plan.items?.length)
+    .sort(([,a],[,b])=>b.day.localeCompare(a.day)||b.changed-a.changed);
+}
+function duplicateMassCard(current) {
+  const plans=savedMasses(current);
+  if(!plans.length)return "";
+  const options=plans.map(([id,plan])=>{
+    const source=chosen(new URLSearchParams({fecha:plan.day,celebracion:plan.event,misa:plan.variant}));
+    const title=source.event.name+(source.variant?" · "+christmas[source.variant]:"");
+    return option(id,dateLabel(source.day)+" · "+title,"");
+  }).join("");
+  return `<details class="card"><summary>Duplicar una misa anterior</summary>
+    <form id="duplicate-mass" class="stack section-space">
+      ${label("Programa guardado en este navegador",pick("duplicate-source",options))}
+      <p class="muted">Agrega los cantos que todavía no están en esta misa y conserva sus tonos.</p>
+      <div><button type="submit" class="button small">Copiar cantos</button></div>
+    </form></details>`;
+}
+
 function builder(params) {
   const current=chosen(params);
   const {day,event,known,variant}=current;
@@ -219,6 +239,7 @@ function builder(params) {
     <div class="slots">${slots.map((s,i)=>slotCard(s,current,items,i)).join("")}</div>
   </section></div><div class="stack">
     ${readings(day,event,variant)}
+    ${duplicateMassCard(current)}
     <section class="card"><h3>Tu programa</h3><p class="muted card-date">${items.length} ${items.length===1?"canto elegido":"cantos elegidos"}. Se guarda en este navegador.</p>
     <div class="actions section-space">${btn("print-mass","Imprimir misa / PDF",items.length?"":"disabled","small")}${navlink(target,"Abrir programa","button small secondary")}${btn("whatsapp","Enviar por WhatsApp")}</div></section>
     ${unplaced.length?`<section class="card"><h3>Cantos de la celebración</h3>
@@ -336,7 +357,8 @@ function render() {
   if(page==="admin") {
     if(canConnect&&!adminSession?.signedIn){showAdminSignIn();return;}
     mountAdmin(view,{params,h,normalize,byId,versions,data,save,render,announce,
-      publish:canConnect&&remoteCatalog?publishCatalog:null,logout:canConnect?logoutAdmin:null});
+      publish:canConnect&&remoteCatalog?publishCatalog:null,logout:canConnect?logoutAdmin:null,
+      history:canConnect?{list:()=>historyRequest(),restore:restoreCatalogDraft}:null});
     return;
   }
   view.innerHTML=({inicio:home,calendario:calendarView,cancionero:catalog,armar:builder,programa:program,imprimir:fullPrint,
@@ -401,7 +423,7 @@ async function loadCatalog() {
     const local=catalogFields(data);
     const pristine=Object.values(local).every(map=>!Object.keys(map).length);
     const unchanged=data.syncedCatalog===JSON.stringify(local);
-    if(pristine||unchanged) {
+    if((pristine&&data.syncedCatalog===undefined)||unchanged) {
       data={...data,...remote.catalog,catalogRevision:remote.revision,syncedCatalog:JSON.stringify(catalogFields(remote.catalog))};
       save();
     }
@@ -462,6 +484,20 @@ async function logoutAdmin() {
   if(route()[0]==="admin")render();
 }
 
+async function historyRequest(revision) {
+  const response=await fetch("/api/admin/history"+(revision===undefined?"":"/"+revision));
+  if(response.status===401){adminSession={configured:true,signedIn:false};render();}
+  const result=await response.json();
+  if(!response.ok)throw new Error(result.error);
+  return result;
+}
+
+async function restoreCatalogDraft(revision) {
+  const {catalog,currentRevision,currentCatalog}=await historyRequest(revision);
+  const next={...data,...catalog,catalogRevision:currentRevision,syncedCatalog:JSON.stringify(catalogFields(currentCatalog))};
+  if(!save(next))throw new Error("No se pudo guardar la recuperación en este navegador.");
+}
+
 async function publishCatalog() {
   const catalog=catalogFields(data);
   const response=await fetch("/api/catalog",{method:"PUT",
@@ -471,6 +507,7 @@ async function publishCatalog() {
   if(response.status===401){adminSession={configured:true,signedIn:false};render();}
   if(!response.ok)throw new Error(result.error);
   save({...data,catalogRevision:result.revision,syncedCatalog:JSON.stringify(catalog)});
+  if(route()[0]==="admin")render();
 }
 async function loadShared() {
   const [page,params]=route();
@@ -541,6 +578,38 @@ document.addEventListener("click",async event=>{
   }
   if(a.do==="print")window.print();
   if(a.do==="sing"){singer=+a.index;render();view.querySelector("#sing-card")?.scrollIntoView({block:"start"});}
+});
+document.addEventListener("submit",event=>{
+  if(event.target.id!=="duplicate-mass")return;
+  event.preventDefault();
+  const current=chosen(route()[1]);
+  const sourceId=event.target.querySelector("#duplicate-source").value;
+  const source=savedMasses(current).find(([id])=>id===sourceId)?.[1];
+  if(!source)return;
+  const sourceMass=chosen(new URLSearchParams({fecha:source.day,celebracion:source.event,misa:source.variant}));
+  const items=itemsFor(current);
+  const seen=new Set(items.map(row=>JSON.stringify([row.slot,row.song])));
+  let incompatible=0;
+  const copied=[];
+  for(const row of source.items){
+    const song=byId.get(row.song);
+    const exclusive=song?.uses.length&&sourceMass.event.kind!==current.event.kind&&
+      !song.uses.some(([kind])=>kind==="*"||kind===current.event.kind);
+    if(!song||song.hidden||exclusive||!templates[current.event.kind].includes(row.slot)){incompatible++;continue;}
+    const slotAndSong=JSON.stringify([row.slot,row.song]);
+    if(seen.has(slotAndSong))continue;
+    seen.add(slotAndSong);
+    const hasVersion=Boolean(versions(song)[row.version]);
+    copied.push({...row,id:crypto.randomUUID(),version:hasVersion?row.version:0,steps:hasVersion?(row.steps??0):0});
+  }
+  if(!copied.length){
+    announce(incompatible?"No hay cantos nuevos que se puedan copiar a esta celebración.":"Esta misa ya tiene esos cantos.");
+    return;
+  }
+  if(!savePlan(current,[...items,...copied]))return;
+  rememberSlots();
+  render();
+  announce(`Cantos copiados: ${copied.length}.${incompatible?" Omitidos por no estar disponibles: "+incompatible+".":""}`);
 });
 document.addEventListener("input",event=>{
   const el=event.target;

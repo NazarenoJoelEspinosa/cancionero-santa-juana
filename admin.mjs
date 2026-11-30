@@ -53,7 +53,7 @@ export function parseBackup(raw) {
   };
 }
 
-export function mountAdmin(view,{params,h,normalize,byId,versions,data,save,render,announce,publish,logout}) {
+export function mountAdmin(view,{params,h,normalize,byId,versions,data,save,render,announce,publish,logout,history}) {
   const song=byId.get(params.get("canto"));
   const adding=params.has("nuevo");
   const list=[...byId.values()].sort((a,b)=>a.title.localeCompare(b.title,"es"));
@@ -114,6 +114,11 @@ export function mountAdmin(view,{params,h,normalize,byId,versions,data,save,rend
       <p class="muted">Aplica los cambios del cancionero en la web de la parroquia.</p>
       <form id="admin-publish" class="stack">
       <div><button class="button small" type="submit">Publicar cambios</button></div></form>
+    </section>`:""}${history?`<section class="card stack">
+      <h2>Historial del cancionero</h2>
+      <p class="muted">Recuperá una versión publicada como borrador para revisarla antes de publicar.</p>
+      <div>${button("history","Ver versiones anteriores")}</div>
+      <div id="admin-history" aria-live="polite"></div>
     </section>`:""}<section class="card stack"><h2>Copia de seguridad</h2>
       <p class="muted">Incluye las ediciones del cancionero, los tonos y los programas guardados.</p>
       <div>${button("export","Descargar copia",true)}</div>
@@ -199,6 +204,38 @@ export function mountAdmin(view,{params,h,normalize,byId,versions,data,save,rend
     try { await logout(); }
     catch(error){announce(error.message);}
     finally {button.disabled=false;}
+  });
+  view.querySelector('[data-admin="history"]')?.addEventListener("click",async event=>{
+    const trigger=event.currentTarget;
+    const panel=view.querySelector("#admin-history");
+    trigger.disabled=true;
+    panel.textContent="Cargando versiones…";
+    try {
+      const {entries}=await history.list();
+      if(!entries.length){panel.textContent="Todavía no hay versiones anteriores.";return;}
+      const dateFormat=new Intl.DateTimeFormat("es-AR",{dateStyle:"short",timeStyle:"short"});
+      const optionsList=entries.map(({revision,publishedAt})=>[
+        String(revision),`Versión ${revision}${publishedAt?" · "+dateFormat.format(new Date(publishedAt)):""}`
+      ]);
+      panel.innerHTML=`<form class="stack">
+        <label>Versión anterior<select name="revision">${options(optionsList,optionsList[0][0])}</select></label>
+        <label class="admin-check"><input type="checkbox" required> Reemplazar el borrador local del repertorio</label>
+        <div><button type="submit" class="button small secondary">Recuperar como borrador</button></div>
+      </form>`;
+      panel.querySelector("form").addEventListener("submit",async submit=>{
+        submit.preventDefault();
+        const form=submit.currentTarget;
+        const restoreButton=form.querySelector("button");
+        restoreButton.disabled=true;
+        try {
+          await history.restore(Number(new FormData(form).get("revision")));
+          render();
+          announce("Borrador recuperado. Revisalo antes de publicar.");
+        } catch(error){announce(error.message);}
+        finally {restoreButton.disabled=false;}
+      });
+    } catch(error){panel.textContent=error.message;}
+    finally {trigger.disabled=false;}
   });
   view.querySelector("#admin-restore").addEventListener("submit",async event=>{
     event.preventDefault();

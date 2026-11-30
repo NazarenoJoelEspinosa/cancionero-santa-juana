@@ -1,4 +1,5 @@
 import {createServer} from "node:http";
+import {isDeepStrictEqual} from "node:util";
 import {DatabaseSync} from "node:sqlite";
 import {randomBytes,timingSafeEqual,createHash,createHmac} from "node:crypto";
 import {readFile} from "node:fs/promises";
@@ -77,6 +78,23 @@ async function adminLogin(req,res) {
   return json(res,200,{signedIn:true});
 }
 
+const catalogFields=({songEdits,versions,toneEdits})=>({songEdits,versions,toneEdits});
+const historyLimit=15;
+const historyByteLimit=3_000_000;
+
+function advanceCatalog(catalog,current) {
+  const prior=[{revision:current.revision,publishedAt:current.value.publishedAt??null,catalog:catalogFields(current.value)},
+    ...(current.value.history??[])].slice(0,historyLimit);
+  const history=[];
+  let bytes=0;
+  for(const entry of prior){
+    bytes+=Buffer.byteLength(JSON.stringify(entry));
+    if(bytes>historyByteLimit)break;
+    history.push(entry);
+  }
+  return {...catalog,publishedAt:new Date().toISOString(),history};
+}
+
 function json(res,status,body) {
   res.writeHead(status,{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store"});
   res.end(JSON.stringify(body));
@@ -105,16 +123,33 @@ createServer(async(req,res)=>{
         return json(res,200,{signedIn:false});
       }
     }
+    const historyRoute=path.match(/^\/api\/admin\/history(?:\/(\d{1,15}))?$/);
+    if(historyRoute&&req.method==="GET"){
+      if(!canEdit(req))return json(res,401,{error:"Iniciá sesión en Administración para consultar el historial."});
+      const {revision,value}=await storage.readCatalog();
+      const history=value.history??[];
+      const requested=historyRoute[1];
+      if(requested===undefined){
+        const entries=history.map(({revision,publishedAt})=>({revision,publishedAt}));
+        return json(res,200,{entries});
+      }
+      const entry=history.find(item=>item.revision===Number(requested));
+      return entry?json(res,200,{catalog:entry.catalog,currentRevision:revision,currentCatalog:catalogFields(value)})
+        :json(res,404,{error:"Esta versión ya no está disponible."});
+    }
     if(path==="/api/catalog" && req.method==="GET"){
       const {revision,value}=await storage.readCatalog();
-      return json(res,200,{revision,catalog:value,canPublish:authEnabled});
+      return json(res,200,{revision,catalog:catalogFields(value),canPublish:authEnabled});
     }
     if(path==="/api/catalog" && req.method==="PUT"){
       if(!canEdit(req))return json(res,401,{error:"Iniciá sesión en Administración para publicar."});
       const {revision,catalog}=await readJson(req);
       const {plans,...checked}=parseBackup(JSON.stringify({format:"cancionero-santa-juana",version:1,data:{...catalog,plans:{}}}));
       if(!Number.isSafeInteger(revision)||revision<0)return json(res,400,{error:"Versión del cancionero inválida."});
-      if(!await storage.writeCatalog(checked,revision))return json(res,409,{error:"El cancionero cambió. Recargá antes de publicar."});
+      const current=await storage.readCatalog();
+      if(current.revision!==revision)return json(res,409,{error:"El cancionero cambió. Recargá antes de publicar."});
+      if(isDeepStrictEqual(catalogFields(current.value),checked))return json(res,200,{revision});
+      if(!await storage.writeCatalog(advanceCatalog(checked,current),revision))return json(res,409,{error:"El cancionero cambió. Recargá antes de publicar."});
       return json(res,200,{revision:revision+1});
     }
     if(path==="/api/programs" && req.method==="POST"){
