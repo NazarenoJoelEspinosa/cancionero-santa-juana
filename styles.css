@@ -154,6 +154,7 @@ pre { background: #f7f4ea; color: var(--ink); border-radius: 8px; padding: 12px;
 .score-tools select { width: auto; min-height: 39px; }
 .score-tone { font-size: .9rem; }
 @media (max-width: 600px) { .score-tools { gap: 5px; } .score-tools .button { min-height: 40px; padding-inline: .5rem; } }
+.score-editor { min-height: 15rem; font-family: ui-monospace, monospace; tab-size: 4; }
 .printable-song h2 { margin-top: .2rem; }
 @media print {
   @page { margin: 14mm; }
@@ -166,3 +167,5 @@ pre { background: #f7f4ea; color: var(--ink); border-radius: 8px; padding: 12px;
   .printable-song h2,.printable-song .eyebrow,.printable-song .muted { break-after: avoid; }
   .song-score { padding: 0; overflow: visible; white-space: pre-wrap; font-size: 10pt; }
 }
+
+.admin-sign-in { max-width: 29rem; }

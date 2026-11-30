@@ -1,6 +1,6 @@
 import {createServer} from "node:http";
 import {DatabaseSync} from "node:sqlite";
-import {randomBytes,timingSafeEqual,createHash} from "node:crypto";
+import {randomBytes,timingSafeEqual,createHash,createHmac} from "node:crypto";
 import {readFile} from "node:fs/promises";
 import {mkdirSync} from "node:fs";
 import {dirname,resolve} from "node:path";
@@ -32,8 +32,50 @@ const storage=SUPABASE_URL||SUPABASE_SECRET_KEY?supabaseStore(SUPABASE_URL,SUPAB
 const types={html:"text/html",css:"text/css",mjs:"text/javascript",webp:"image/webp"};
 const publicFiles=new Set(["index.html","styles.css","app.mjs","admin.mjs","shared.mjs","music.mjs","calendar.mjs","liturgy.mjs","songs.mjs","juana.webp","Cancionero_Santa_Juana.html"]);
 const hash=value=>createHash("sha256").update(value).digest();
-const configuredKey=process.env.CANCIONERO_ADMIN_KEY;
-const canEdit=req=>configuredKey && timingSafeEqual(hash(req.headers.authorization??""),hash("Bearer "+configuredKey));
+const adminEmail=process.env.CANCIONERO_ADMIN_EMAIL?.trim().toLowerCase();
+const adminKey=process.env.CANCIONERO_ADMIN_KEY;
+const authEnabled=Boolean(adminEmail && adminKey);
+const sessionCookie="cancionero_admin";
+const sessionSeconds=8*60*60;
+const secureCookie=process.env.RENDER==="true"?"; Secure":"";
+const signature=value=>createHmac("sha256",adminKey).update(value).digest("base64url");
+const equals=(left,right)=>timingSafeEqual(hash(left),hash(right));
+const loginWindow=15*60*1000;
+const invalidLogins=new Map();
+
+function canEdit(req) {
+  if(!authEnabled)return false;
+  const session=req.headers.cookie?.split(";").map(part=>part.trim()).find(part=>part.startsWith(sessionCookie+"="));
+  const token=session?.slice(sessionCookie.length+1);
+  const match=token?.match(/^(\d{1,13})\.([a-f0-9]{32})\.([A-Za-z0-9_-]{43})$/);
+  return Boolean(match && Number(match[1])>Date.now() && equals(match[3],signature(match[1]+"."+match[2])));
+}
+
+function setSession(res,token,maxAge) {
+  res.setHeader("Set-Cookie",sessionCookie+"="+token+"; Max-Age="+maxAge+"; Path=/api; HttpOnly; SameSite=Strict"+secureCookie);
+}
+
+async function adminLogin(req,res) {
+  if(!authEnabled)return json(res,503,{error:"El acceso de Administración está pendiente de configuración."});
+  const now=Date.now();
+  for(const [id,attempt] of invalidLogins)if(attempt.until<=now)invalidLogins.delete(id);
+  const forwarded=process.env.RENDER==="true"?req.headers["x-forwarded-for"]?.split(",").at(-1)?.trim():"";
+  const address=forwarded||req.socket.remoteAddress||"unknown";
+  const attempt=invalidLogins.get(address);
+  if(attempt?.count>=10||(!attempt&&invalidLogins.size>=1024))return json(res,429,{error:"Hubo demasiados intentos. Probá de nuevo más tarde."});
+  const {email,password}=await readJson(req)??{};
+  const validEmail=typeof email==="string" && email.length<=254 && equals(email.trim().toLowerCase(),adminEmail);
+  const validPassword=typeof password==="string" && password.length<=256 && equals(password,adminKey);
+  if(!validEmail||!validPassword){
+    const current=invalidLogins.get(address);
+    invalidLogins.set(address,{count:(current?.count??0)+1,until:current?.until??now+loginWindow});
+    return json(res,401,{error:"El correo o la contraseña son incorrectos."});
+  }
+  invalidLogins.delete(address);
+  const value=(now+sessionSeconds*1000)+"."+randomBytes(16).toString("hex");
+  setSession(res,value+"."+signature(value),sessionSeconds);
+  return json(res,200,{signedIn:true});
+}
 
 function json(res,status,body) {
   res.writeHead(status,{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store"});
@@ -54,12 +96,21 @@ createServer(async(req,res)=>{
   res.setHeader("X-Content-Type-Options","nosniff");
   const path=new URL(req.url,"http://localhost").pathname;
   try {
+    if(path==="/api/admin/session"){
+      if(req.method==="GET")return json(res,200,{configured:authEnabled,signedIn:canEdit(req)});
+      if(req.headers["sec-fetch-site"]==="cross-site")return json(res,403,{error:"Solicitud de otro sitio."});
+      if(req.method==="POST")return await adminLogin(req,res);
+      if(req.method==="DELETE"){
+        setSession(res,"",0);
+        return json(res,200,{signedIn:false});
+      }
+    }
     if(path==="/api/catalog" && req.method==="GET"){
       const {revision,value}=await storage.readCatalog();
-      return json(res,200,{revision,catalog:value,canPublish:Boolean(configuredKey)});
+      return json(res,200,{revision,catalog:value,canPublish:authEnabled});
     }
     if(path==="/api/catalog" && req.method==="PUT"){
-      if(!canEdit(req))return json(res,403,{error:"Clave de Administración incorrecta o sin configurar."});
+      if(!canEdit(req))return json(res,401,{error:"Iniciá sesión en Administración para publicar."});
       const {revision,catalog}=await readJson(req);
       const {plans,...checked}=parseBackup(JSON.stringify({format:"cancionero-santa-juana",version:1,data:{...catalog,plans:{}}}));
       if(!Number.isSafeInteger(revision)||revision<0)return json(res,400,{error:"Versión del cancionero inválida."});

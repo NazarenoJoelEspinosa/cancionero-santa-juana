@@ -53,7 +53,7 @@ export function parseBackup(raw) {
   };
 }
 
-export function mountAdmin(view,{params,h,normalize,byId,versions,data,save,render,announce,publish}) {
+export function mountAdmin(view,{params,h,normalize,byId,versions,data,save,render,announce,publish,logout}) {
   const song=byId.get(params.get("canto"));
   const adding=params.has("nuevo");
   const list=[...byId.values()].sort((a,b)=>a.title.localeCompare(b.title,"es"));
@@ -78,7 +78,11 @@ export function mountAdmin(view,{params,h,normalize,byId,versions,data,save,rend
   const toneFields = index => {
     const value=toneEntries[index]??{};
     return `<label>Tono<input name="tone" value="${h(value.tone)}" maxlength="70" placeholder="Ej. La menor"></label>
-      <label>Letra y acordes<textarea name="chords" maxlength="20000">${h(value.chords)}</textarea></label>
+      <label>Letra y acordes<textarea class="score-editor" name="chords" maxlength="20000" spellcheck="false" aria-describedby="score-editor-help">${h(value.chords)}</textarea></label>
+      <p class="muted" id="score-editor-help">Agregá, corregí o borrá acordes en el texto. Podés ponerlos arriba de la letra o entre corchetes, como [Sol].</p>
+      <details><summary>Vista previa de la hoja</summary>
+        <pre class="song-score" data-score-preview>${h(value.chords?.trim()?value.chords:"La hoja está vacía.")}</pre>
+      </details>
       <div class="formgrid">
         <label>Enlace a la hoja de acordes<input name="url" type="url" value="${h(value.url)}" maxlength="2000"></label>
         <label>Enlace al audio<input name="audio" type="url" value="${h(value.audio)}" maxlength="2000"></label>
@@ -101,14 +105,14 @@ export function mountAdmin(view,{params,h,normalize,byId,versions,data,save,rend
     </form></section>`:""}` : '<section class="card"><h2>Elegí un canto para editar</h2><p class="card-date muted">También podés agregar un canto nuevo al repertorio.</p></section>';
   view.innerHTML=`<header class="page-head"><div><div class="eyebrow">Cancionero Santa Juana</div>
     <h1>Administración</h1><p class="muted">Los cambios se guardan en este navegador.</p></div>
-    <a class="button" href="#admin?nuevo">Nuevo canto</a></header>
+    <div class="actions"><a class="button" href="#admin?nuevo">Nuevo canto</a>${logout?button("logout","Cerrar sesión"):""}</div></header>
     <div class="two-column admin-layout"><div class="stack">${editor}</div>
     <aside class="stack"><section class="card stack"><h2>Cantos</h2>
       <label>Buscar por nombre<input id="admin-search" type="search" placeholder="Ej. Soy peregrino"></label>
       <ul id="admin-results" class="admin-results">${listing("")}</ul>
     </section>${publish?`<section class="card stack"><h2>Publicar cancionero</h2>
       <p class="muted">Aplica los cambios del cancionero en la web de la parroquia.</p>
-      <form id="admin-publish" class="stack"><label>Clave de Administración<input name="key" type="password" required autocomplete="current-password"></label>
+      <form id="admin-publish" class="stack">
       <div><button class="button small" type="submit">Publicar cambios</button></div></form>
     </section>`:""}<section class="card stack"><h2>Copia de seguridad</h2>
       <p class="muted">Incluye las ediciones del cancionero, los tonos y los programas guardados.</p>
@@ -128,6 +132,10 @@ export function mountAdmin(view,{params,h,normalize,byId,versions,data,save,rend
     if(!event.target.matches(".admin-kind"))return;
     const slot=event.target.closest(".admin-use").querySelector(".admin-slot");
     slot.innerHTML=slotOptions(event.target.value,slot.value);
+  });
+  view.querySelector("#admin-tone")?.addEventListener("input",event=>{
+    if(event.target.name!=="chords")return;
+    view.querySelector("[data-score-preview]").textContent=event.target.value.trim()?event.target.value:"La hoja está vacía.";
   });
   view.querySelector("#admin-tone select")?.addEventListener("change",event=>{
     view.querySelector("#admin-tone-fields").innerHTML=toneFields(event.target.value);
@@ -173,7 +181,7 @@ export function mountAdmin(view,{params,h,normalize,byId,versions,data,save,rend
     const fields=["tone","chords","url","audio"];
     const version=Object.fromEntries(fields.map(field=>[field,form.get(field).trim()]));
     const index=form.get("version");
-    if(fields.every(field=>!version[field])||!validVersion(version)){announce("Completá al menos un dato y usá enlaces HTTP o HTTPS.");return;}
+    if((index==="nuevo"&&fields.every(field=>!version[field]))||!validVersion(version)){announce("Completá al menos un dato para una versión nueva y usá enlaces HTTP o HTTPS.");return;}
     const next=index==="nuevo" ?
       {...data,versions:{...data.versions,[song.id]:[...(data.versions[song.id]??[]),version]}} :
       {...data,toneEdits:{...data.toneEdits,[song.id]:{...data.toneEdits[song.id],[index]:version}}};
@@ -184,6 +192,13 @@ export function mountAdmin(view,{params,h,normalize,byId,versions,data,save,rend
       select.dispatchEvent(new Event("change"));
       announce("Versión guardada.");
     }
+  });
+  view.querySelector('[data-admin="logout"]')?.addEventListener("click",async event=>{
+    const button=event.currentTarget;
+    button.disabled=true;
+    try { await logout(); }
+    catch(error){announce(error.message);}
+    finally {button.disabled=false;}
   });
   view.querySelector("#admin-restore").addEventListener("submit",async event=>{
     event.preventDefault();
@@ -200,8 +215,7 @@ export function mountAdmin(view,{params,h,normalize,byId,versions,data,save,rend
     const button=form.querySelector("button");
     button.disabled=true;
     try {
-      await publish(new FormData(form).get("key"));
-      form.reset();
+      await publish();
       announce("Cancionero publicado.");
     } catch(error) { announce(error.message); }
     finally { button.disabled=false; }
