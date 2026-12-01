@@ -156,6 +156,14 @@ pre { background: #f7f4ea; color: var(--ink); border-radius: 8px; padding: 12px;
 @media (max-width: 600px) { .score-tools { gap: 5px; } .score-tools .button { min-height: 40px; padding-inline: .5rem; } }
 .score-editor { min-height: 15rem; font-family: ui-monospace, monospace; tab-size: 4; }
 .printable-song h2 { margin-top: .2rem; }
+.printable-score { background: #f7f4ea; border-radius: 8px; padding: 12px; }
+.print-score-block {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  font-size: inherit;
+  white-space: inherit;
+}
 @media print {
   @page { margin: 14mm; }
   .topbar,.footer,.actions,.skip,.page-head .button,#toast { display: none !important; }
@@ -164,8 +172,11 @@ pre { background: #f7f4ea; color: var(--ink); border-radius: 8px; padding: 12px;
   .two-column,.stack { display: block; }
   .page-head { margin-top: 0; }
   .card { border: 0; padding: .4rem 0; }
-  .printable-song h2,.printable-song .eyebrow,.printable-song .muted { break-after: avoid; }
+  .printable-song,.print-score-block { page-break-inside: avoid; break-inside: avoid; }
+  .printable-song-heading { page-break-after: avoid; break-after: avoid; page-break-inside: avoid; break-inside: avoid; }
   .song-score { padding: 0; overflow: visible; white-space: pre-wrap; font-size: 10pt; }
+  .print-score-block { color: inherit; overflow-wrap: anywhere; }
+
 }
 
 .admin-sign-in { max-width: 29rem; }

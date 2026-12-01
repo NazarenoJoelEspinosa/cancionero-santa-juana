@@ -1,7 +1,7 @@
 import {repertoire} from "./songs.mjs";
 import {mountAdmin, safeUrl} from "./admin.mjs";
 import {checkProgram} from "./shared.mjs";
-import {transposeScore,shiftedTone} from "./music.mjs";
+import {transposeScore,shiftedTone,printScoreGroups} from "./music.mjs";
 import {
   labels, templates, allSlots, slotLabel, christmas, today, shift, monthShift, dateText, dateLabel,
   calendarSource, dayOptions, upcoming, readingsFor, normalize, isSuggested, validUses,
@@ -329,14 +329,23 @@ function snapshot(current) {
     })),
   };
 }
+function printableScore(score) {
+  if(!score?.trim())return scoreMarkup(score);
+  const blocks=printScoreGroups(score).map(group=>`<pre class="print-score-block">${group.trim()?h(group):"<br>"}</pre>`);
+  return `<div class="song-score printable-score">${blocks.join("")}</div>`;
+}
+
 function completeProgram(value,back="") {
   return headings("Programa del coro",value.title,dateLabel(value.date),back)+`
     <div class="actions bottom-space">${btn("print","Imprimir o guardar como PDF","","small")}</div>
     ${value.refs.length?`<section class="card bottom-space"><h2>Lecturas de la misa</h2><ul class="reading-list">
       ${value.refs.map(([part,ref])=>`<li><span>${h(part)}</span><strong>${h(ref)}</strong></li>`).join("")}</ul></section>`:""}
     <div class="stack bottom-space">${value.songs.map(song=>`<article class="card printable-song">
-      <p class="eyebrow">${h(song.slot)}</p><h2>${h(song.title)}</h2>
-      <p class="muted">${h(song.tone)}</p>${scoreMarkup(song.score)}
+      <header class="printable-song-heading">
+        <p class="eyebrow">${h(song.slot)}</p><h2>${h(song.title)}</h2>
+        <p class="muted">${h(song.tone)}</p>
+      </header>
+      ${printableScore(song.score)}
     </article>`).join("")||"<p class='empty'>Agregá un canto al programa para imprimirlo.</p>"}</div>`;
 }
 function fullPrint(params) {

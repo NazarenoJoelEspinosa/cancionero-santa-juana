@@ -26,6 +26,24 @@ function chordAt(token,steps) {
   return shiftNote(root,sign,steps)+suffix+(bass?"/"+shiftNote(bass,bassSign,steps):"");
 }
 
+export function printScoreGroups(score) {
+  const groups=[];
+  let chords=[];
+  for(const line of score.split(/\r?\n/)){
+    const tokens=line.split(/[\s|:]+/).filter(Boolean);
+    const chordLine=tokens.length&&tokens.every(token=>{
+      const chord=token.replace(/^\(|\)$/g,"");
+      return CHORD.test(chord)||chord.split("/").every(part=>CHORD.test(part));
+    });
+    if(chordLine){chords.push(line);continue;}
+    if(!line.trim()&&chords.length){chords.push(line);continue;}
+    groups.push([...chords,line].join("\n"));
+    chords=[];
+  }
+  if(chords.length)groups.push(chords.join("\n"));
+  return groups;
+}
+
 export function transposeScore(score,steps) {
   steps=bounded(steps);
   if(!steps||!score)return score??"";
