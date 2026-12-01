@@ -42,7 +42,17 @@ const val = (s,t) => `data-${s}="${h(t)}"`;
 const matches = (s,q) => normalize(s).includes(normalize(q));
 let sorted;
 let byId;
-const versions = song => [...song.versions,...(data.versions[song.id]??[])].map((v,i)=>data.toneEdits[song.id]?.[i]??v);
+const scoreWords = score => score.normalize("NFD").replace(/\p{Diacritic}/gu,"").toLowerCase().replace(/[^\p{L}\p{N}#♭♯]+/gu," ").trim();
+const versions = song => [...song.versions,...(data.versions[song.id]??[])].map((v,i)=>{
+  const version=data.toneEdits[song.id]?.[i]??v;
+  const source=song.versions[0]?.chords;
+  // Restore the Drive alignment for older copies pasted as plain text.
+  if(song.id==="padre-nuestro"&&version.chords&&source&&
+    !/[\t]|\S {2,}\S/.test(version.chords)&&scoreWords(version.chords)===scoreWords(source)) {
+    return {...version,chords:source};
+  }
+  return version;
+});
 const tone = (song,index,steps=0) => shiftedTone(versions(song)[index]?.tone,steps);
 const catalogFields = ({songEdits,versions,toneEdits}) => ({songEdits,versions,toneEdits});
 const canConnect = /^https?:$/.test(location.protocol);
