@@ -1,4 +1,4 @@
-import {allSlots, labels, templates, today} from "./liturgy.mjs";
+import {allSlots, labels, templates, today, slotLabel} from "./liturgy.mjs";
 
 const FORMAT = "cancionero-santa-juana";
 const MAX_BYTES = 5 * 1024 * 1024;
@@ -61,7 +61,7 @@ export function mountAdmin(view,{params,h,normalize,byId,versions,data,save,rend
   const button=(name,text,primary=false)=>`<button type="button" class="button small ${primary?"":"secondary"}" data-admin="${name}">${text}</button>`;
   const options=(entries,chosen)=>entries.map(([value,title])=>`<option value="${h(value)}" ${chosen===value?"selected":""}>${h(title)}</option>`).join("");
   const kindOptions=[["*","Todas las celebraciones"],...Object.entries(labels)];
-  const slotOptions = (kind,selected) => options([["","Momento por confirmar"],...slotsFor(kind).map(slot=>[slot,slot])],selected);
+  const slotOptions = (kind,selected) => options([["","Momento por confirmar"],...slotsFor(kind).map(slot=>[slot,slotLabel(slot,kind)])],selected);
   const useRow = ([kind,slot]) => `<div class="admin-use">
     <label>Celebración<select class="admin-kind">${options(kindOptions,kind)}</select></label>
     <label>Momento<select class="admin-slot">${slotOptions(kind,slot)}</select></label>

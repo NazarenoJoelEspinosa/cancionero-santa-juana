@@ -3,7 +3,7 @@ import {mountAdmin, safeUrl} from "./admin.mjs";
 import {checkProgram} from "./shared.mjs";
 import {transposeScore,shiftedTone} from "./music.mjs";
 import {
-  labels, templates, allSlots, christmas, today, shift, monthShift, dateText, dateLabel,
+  labels, templates, allSlots, slotLabel, christmas, today, shift, monthShift, dateText, dateLabel,
   calendarSource, dayOptions, upcoming, readingsFor, normalize, isSuggested, validUses,
 } from "./liturgy.mjs";
 
@@ -145,7 +145,7 @@ function calendarView(params) {
 }
 function classification(song) {
   if (!song.uses.length) return "Momentos pendientes de confirmar";
-  return song.uses.map(([c,m])=>[c==="*"?"":labels[c],m].filter(Boolean).join(" · ")).join(" / ");
+  return song.uses.map(([c,m])=>[c==="*"?"":labels[c],slotLabel(m,c)].filter(Boolean).join(" · ")).join(" / ");
 }
 function catalogResults() {
   const found=sorted.filter(s=>matches(s.title,query)
@@ -163,7 +163,7 @@ function catalog() {
     `<section class="bottom-space">
       <div class="filters">
         ${label("Buscar canto",`<input type="search" id="search" value="${h(query)}" placeholder="Ej. Soy peregrino">`)}
-        ${label("Momento",pick("place-filter",option("","Todos",placeFilter)+allSlots.map(s=>option(s,s,placeFilter)).join("")))}
+        ${label("Momento",pick("place-filter",option("","Todos",placeFilter)+allSlots.map(s=>option(s,slotLabel(s),placeFilter)).join("")))}
         ${label("Celebración",pick("celebration-filter",option("","Todas",celebrationFilter)+Object.entries(labels).map(([k,n])=>option(k,n,celebrationFilter)).join("")))}
       </div><div id="catalog-results">${catalogResults()}</div>
     </section>`;
@@ -176,12 +176,24 @@ function savePlan(current,items) {
 function canAddToSlot(song,current,slot) {
   return Boolean(song&&!song.hidden&&templates[current.event.kind].includes(slot)&&isSuggested(song,current.event.kind,slot));
 }
+const slotNotes = {
+  "Salmo responsorial": "Si el coro no canta el salmo, puede proclamarlo el lector.",
+  "Comunión": "Podés elegir uno o varios cantos según cuánto dure la comunión.",
+};
+const optionalSlots = ["Padrenuestro","Postcomunión"];
+
 function slotCard(slot,current,items,i) {
   const selected=items.filter(r=>r.slot===slot);
   const songs=sorted.filter(song=>canAddToSlot(song,current,slot));
+  const title=slotLabel(slot,current.event.kind);
+  const status=selected.length
+    ? `${selected.length} elegido${selected.length===1?"":"s"}`
+    : songs.length?`${songs.length} disponible${songs.length===1?"":"s"}`:"";
+  const summary=[optionalSlots.includes(slot)?"Canto opcional":"",status].filter(Boolean).join(" · ");
   return `<details class="slot" data-slot="${h(slot)}" ${openSlots.has(slot)||(!openSlots.size&&i===0)?"open":""}>
-    <summary>${h(slot)} <small>· ${selected.length?selected.length+" elegido"+(selected.length===1?"":"s"):songs.length+" sugerido"+(songs.length===1?"":"s")}</small></summary>
+    <summary>${h(title)}${summary?` <small>· ${h(summary)}</small>`:""}</summary>
     <div class="slot-body">
+      ${slotNotes[slot]?`<p class="muted">${h(slotNotes[slot])}</p>`:""}
       ${selected.map(row=>{
         const song=byId.get(row.song);
         return `<div class="song-row"><div>${btn("song",song.title,val("song",song.id)+" "+val("version",row.version)+" "+val("item",row.id),"secondary small")}
@@ -191,7 +203,7 @@ function slotCard(slot,current,items,i) {
           ${btn("remove","Quitar",val("item",row.id))}</div>`;
       }).join("")}
       ${songs.filter(s=>!selected.some(r=>r.song===s.id)).map(s=>{
-        const alt=validUses(s,current.event.kind).filter(p=>p!==slot);
+        const alt=validUses(s,current.event.kind).filter(p=>p!==slot).map(p=>slotLabel(p,current.event.kind));
         return `<div class="song-row"><div><button class="song-button" data-do="song" ${val("song",s.id)}>${h(s.title)}</button>
           ${alt.length?`<p class="muted">También se usa en ${h(alt.join(" y "))}.</p>`:""}</div>
           ${btn("add","Agregar",val("song",s.id)+" "+val("slot",slot))}</div>`;
@@ -300,7 +312,7 @@ function changeTone(action,player,current) {
     const items=itemsFor(current);
     savePlan(current,items.map(row=>row.id===item?{...row,steps}:row));
     const text=view.querySelector('[data-tone-item="'+CSS.escape(item)+'"]');
-    if(text)text.textContent=items.find(row=>row.id===item).slot+" · "+tone(song,index,steps);
+    if(text)text.textContent=slotLabel(items.find(row=>row.id===item).slot,current.event.kind)+" · "+tone(song,index,steps);
   }
 }
 const scoreMarkup = score => score?.trim()?`<pre class="song-score">${h(score)}</pre>`:"<p class='empty'>Letra y acordes pendientes de cargar en Administración.</p>";
@@ -313,7 +325,7 @@ function snapshot(current) {
     refs:readingsFor(day,event,variant).refs,
     songs:templates[event.kind].flatMap(slot=>items.filter(row=>row.slot===slot).map(row=>{
       const song=byId.get(row.song);
-      return {title:song.title,slot,tone:tone(song,row.version,row.steps),score:transposeScore(versions(song)[row.version]?.chords,row.steps)};
+      return {title:song.title,slot:slotLabel(slot,event.kind),tone:tone(song,row.version,row.steps),score:transposeScore(versions(song)[row.version]?.chords,row.steps)};
     })),
   };
 }
@@ -340,11 +352,11 @@ function program(params) {
     `<div class="two-column"><div class="stack">
     <section class="card">
       <h2>Orden de los cantos</h2>
-      ${items.length?items.map((r,i)=>`<div class="song-row"><div><strong>${h(byId.get(r.song).title)}</strong><p class="muted" ${val("tone-item",r.id)}>${h(r.slot)} · ${h(tone(byId.get(r.song),r.version,r.steps))}</p></div>${btn("sing","Abrir",val("index",i))}</div>`).join(""):`<p class="empty">Agregá un canto desde el armador para verlo acá.</p>`}
+      ${items.length?items.map((r,i)=>`<div class="song-row"><div><strong>${h(byId.get(r.song).title)}</strong><p class="muted" ${val("tone-item",r.id)}>${h(slotLabel(r.slot,event.kind))} · ${h(tone(byId.get(r.song),r.version,r.steps))}</p></div>${btn("sing","Abrir",val("index",i))}</div>`).join(""):`<p class="empty">Agregá un canto desde el armador para verlo acá.</p>`}
       <div class="actions section-space">${btn("whatsapp","Enviar por WhatsApp","","small")}${btn("copy","Copiar programa")}
         ${btn("print-mass","Imprimir misa / PDF",items.length?"":"disabled")}</div>
     </section>
-    ${song?`<section class="card" id="sing-card"><div class="eyebrow">${h(row.slot)} · ${singer+1} de ${items.length}</div><h2>${h(song.title)}</h2>
+    ${song?`<section class="card" id="sing-card"><div class="eyebrow">${h(slotLabel(row.slot,event.kind))} · ${singer+1} de ${items.length}</div><h2>${h(song.title)}</h2>
       ${versionDetails(song,row.version,row.steps,row.id)}<div class="actions section-space">${btn("sing","Canto anterior",val("index",singer-1)+(singer===0?" disabled":""))}${btn("sing","Canto siguiente",val("index",singer+1)+(singer===items.length-1?" disabled":""),"small")}</div>
     </section>`:""}</div>
     ${readings(day,event,variant)}</div>`;
@@ -395,7 +407,7 @@ function add(current,song,slot) {
   if(items.some(r=>r.song===song.id&&r.slot===slot))return;
   const previous=items.find(r=>r.song===song.id);
   if(previous){
-    dialogShow("Este canto ya está en el programa",`<p>${h(song.title)} ya figura en ${h(previous.slot)}. Podés usarlo también en ${h(slot)}.</p>
+    dialogShow("Este canto ya está en el programa",`<p>${h(song.title)} ya figura en ${h(slotLabel(previous.slot,current.event.kind))}. Podés usarlo también en ${h(slotLabel(slot,current.event.kind))}.</p>
       <div class="actions section-space">${btn("confirm-add","Agregar también",val("song",song.id)+" "+val("slot",slot),"small")}${btn("close","Cancelar")}</div>`);
     return;
   }
@@ -568,7 +580,8 @@ document.addEventListener("click",async event=>{
   if(a.do==="song"&&song)songDialog(song,+a.version||0,itemsFor(current).find(row=>row.id===a.item));
   if(a.do==="close")dialog.close();
   if(a.do==="manual"){
-    dialogShow(a.slot,`<label>Buscar cantos de ${h(a.slot)}<input type="search" id="manual-search" ${val("slot",a.slot)} placeholder="Nombre del canto"></label>
+    const title=slotLabel(a.slot,current.event.kind);
+    dialogShow(title,`<label>Buscar cantos de ${h(title)}<input type="search" id="manual-search" ${val("slot",a.slot)} placeholder="Nombre del canto"></label>
       <div id="manual-results">${manualResults(a.slot,"",current)}</div>`);
     dialog.querySelector("#manual-search").focus();
   }

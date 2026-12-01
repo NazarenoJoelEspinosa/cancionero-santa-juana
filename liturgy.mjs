@@ -29,6 +29,19 @@ export const templates = {
   cinerario: without("Gloria"),
 };
 export const allSlots = [...new Set(Object.values(templates).flat())];
+const slotLabels = {
+  "Señor, ten piedad": "Señor, ten piedad (Kyrie)",
+  "Ofrendas": "Ofertorio / Ofrendas",
+  "Padrenuestro": "Padre Nuestro",
+  "Postcomunión": "Acción de gracias / Meditación",
+  "Salida": "Salida / Canto a la Virgen",
+};
+const withoutAlleluia = ["ceniza","cuaresma","ramos","jueves","viernes"];
+
+export function slotLabel(slot,kind) {
+  if(slot==="Aclamación al Evangelio"&&kind&&kind!=="*"&&!withoutAlleluia.includes(kind))return "Aleluya";
+  return Object.hasOwn(slotLabels,slot)?slotLabels[slot]:slot;
+}
 export const christmas = {vigilia:"Vigilia de Navidad", noche:"Misa de la noche", aurora:"Misa de la aurora", dia:"Misa del día"};
 export const ordinaryDay = "Misa del día";
 const local = {
