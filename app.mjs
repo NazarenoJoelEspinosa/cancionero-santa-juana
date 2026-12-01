@@ -173,9 +173,12 @@ function savePlan(current,items) {
   const plan={day:current.day,event:current.event.id,variant:current.variant,items,changed:Date.now()};
   return save({...data,plans:{...data.plans,[current.id]:plan}});
 }
+function canAddToSlot(song,current,slot) {
+  return Boolean(song&&!song.hidden&&templates[current.event.kind].includes(slot)&&isSuggested(song,current.event.kind,slot));
+}
 function slotCard(slot,current,items,i) {
   const selected=items.filter(r=>r.slot===slot);
-  const songs=sorted.filter(s=>isSuggested(s,current.event.kind,slot));
+  const songs=sorted.filter(song=>canAddToSlot(song,current,slot));
   return `<details class="slot" data-slot="${h(slot)}" ${openSlots.has(slot)||(!openSlots.size&&i===0)?"open":""}>
     <summary>${h(slot)} <small>· ${selected.length?selected.length+" elegido"+(selected.length===1?"":"s"):songs.length+" sugerido"+(songs.length===1?"":"s")}</small></summary>
     <div class="slot-body">
@@ -183,7 +186,8 @@ function slotCard(slot,current,items,i) {
         const song=byId.get(row.song);
         return `<div class="song-row"><div>${btn("song",song.title,val("song",song.id)+" "+val("version",row.version)+" "+val("item",row.id),"secondary small")}
           ${versions(song).length>1?`<label>Versión ${pick("v-"+row.id,versions(song).map((v,i)=>option(String(i),v.tone||"Tono sin indicar",String(row.version))).join(""))}</label>`:""}
-          <p class="muted">${h(tone(song,row.version,row.steps))}</p></div>
+          <p class="muted">${h(tone(song,row.version,row.steps))}</p>
+          ${canAddToSlot(song,current,slot)?"":'<p class="muted">Guardado en este programa. Ya no se ofrece para este momento.</p>'}</div>
           ${btn("remove","Quitar",val("item",row.id))}</div>`;
       }).join("")}
       ${songs.filter(s=>!selected.some(r=>r.song===s.id)).map(s=>{
@@ -192,8 +196,8 @@ function slotCard(slot,current,items,i) {
           ${alt.length?`<p class="muted">También se usa en ${h(alt.join(" y "))}.</p>`:""}</div>
           ${btn("add","Agregar",val("song",s.id)+" "+val("slot",slot))}</div>`;
       }).join("")}
-      ${!songs.length&&!selected.length?`<p class="empty">Todavía no hay cantos confirmados para este momento.</p>`:""}
-      ${btn("manual","Buscar en el cancionero",val("slot",slot))}
+      ${!songs.length&&!selected.length?`<p class="empty">Administración todavía no asignó cantos a este momento de la celebración.</p>`:""}
+      ${songs.some(song=>!selected.some(row=>row.song===song.id))?btn("manual","Buscar cantos de este momento",val("slot",slot)):""}
     </div>
   </details>`;
 }
@@ -212,7 +216,7 @@ function duplicateMassCard(current) {
   return `<details class="card"><summary>Duplicar una misa anterior</summary>
     <form id="duplicate-mass" class="stack section-space">
       ${label("Programa guardado en este navegador",pick("duplicate-source",options))}
-      <p class="muted">Agrega los cantos que todavía no están en esta misa y conserva sus tonos.</p>
+      <p class="muted">Copia los cantos asignados a los mismos momentos de esta celebración y conserva sus tonos.</p>
       <div><button type="submit" class="button small">Copiar cantos</button></div>
     </form></details>`;
 }
@@ -377,14 +381,16 @@ function songDialog(song,index=0,row) {
 }
 function manualResults(slot,q,current) {
   const existing=itemsFor(current).filter(r=>r.slot===slot);
-  return sorted.filter(s=>matches(s.title,q)&&!existing.some(r=>r.song===s.id)).slice(0,20).map(s=>`<div class="song-row">
-    <div><strong>${h(s.title)}</strong><p class="muted">${h(isSuggested(s,current.event.kind,slot)?"Sugerido para este momento":classification(s))}</p></div>
-    ${btn("add","Agregar",val("song",s.id)+" "+val("slot",slot))}</div>`).join("")||"<p class='empty'>No encontramos cantos.</p>";
+  return sorted.filter(song=>canAddToSlot(song,current,slot)&&matches(song.title,q)&&!existing.some(row=>row.song===song.id))
+    .slice(0,20).map(song=>`<div class="song-row">
+    <div><strong>${h(song.title)}</strong></div>
+    ${btn("add","Agregar",val("song",song.id)+" "+val("slot",slot))}</div>`).join("")||"<p class='empty'>No encontramos cantos asignados a este momento.</p>";
 }
 function rememberSlots() {
   openSlots=new Set([...view.querySelectorAll(".slot[open]")].map(el=>el.dataset.slot));
 }
 function add(current,song,slot) {
+  if(!canAddToSlot(song,current,slot))return;
   const items=itemsFor(current);
   if(items.some(r=>r.song===song.id&&r.slot===slot))return;
   const previous=items.find(r=>r.song===song.id);
@@ -396,9 +402,11 @@ function add(current,song,slot) {
   addConfirmed(current,song,slot);
 }
 function addConfirmed(current,song,slot) {
+  const items=itemsFor(current);
+  if(!canAddToSlot(song,current,slot)||items.some(row=>row.song===song.id&&row.slot===slot))return;
+  if(!savePlan(current,[...items,{id:crypto.randomUUID(),song:song.id,slot,version:0}]))return;
   rememberSlots();
   openSlots.add(slot);
-  savePlan(current,[...itemsFor(current),{id:crypto.randomUUID(),song:song.id,slot,version:0}]);
   if(dialog.open)dialog.close();
   render();
   announce(song.title+" agregado.");
@@ -560,7 +568,7 @@ document.addEventListener("click",async event=>{
   if(a.do==="song"&&song)songDialog(song,+a.version||0,itemsFor(current).find(row=>row.id===a.item));
   if(a.do==="close")dialog.close();
   if(a.do==="manual"){
-    dialogShow(a.slot,`<label>Buscar en el cancionero<input type="search" id="manual-search" ${val("slot",a.slot)} placeholder="Nombre del canto"></label>
+    dialogShow(a.slot,`<label>Buscar cantos de ${h(a.slot)}<input type="search" id="manual-search" ${val("slot",a.slot)} placeholder="Nombre del canto"></label>
       <div id="manual-results">${manualResults(a.slot,"",current)}</div>`);
     dialog.querySelector("#manual-search").focus();
   }
@@ -586,16 +594,13 @@ document.addEventListener("submit",event=>{
   const sourceId=event.target.querySelector("#duplicate-source").value;
   const source=savedMasses(current).find(([id])=>id===sourceId)?.[1];
   if(!source)return;
-  const sourceMass=chosen(new URLSearchParams({fecha:source.day,celebracion:source.event,misa:source.variant}));
   const items=itemsFor(current);
   const seen=new Set(items.map(row=>JSON.stringify([row.slot,row.song])));
   let incompatible=0;
   const copied=[];
   for(const row of source.items){
     const song=byId.get(row.song);
-    const exclusive=song?.uses.length&&sourceMass.event.kind!==current.event.kind&&
-      !song.uses.some(([kind])=>kind==="*"||kind===current.event.kind);
-    if(!song||song.hidden||exclusive||!templates[current.event.kind].includes(row.slot)){incompatible++;continue;}
+    if(!canAddToSlot(song,current,row.slot)){incompatible++;continue;}
     const slotAndSong=JSON.stringify([row.slot,row.song]);
     if(seen.has(slotAndSong))continue;
     seen.add(slotAndSong);
