@@ -34,7 +34,7 @@ export function parseBackup(raw) {
   const validMap=(entries,valid)=>record(entries)&&Object.entries(entries).every(([id,value])=>
     idPattern.test(id)&&!hasOwn(Object.prototype,id)&&valid(value));
   const songsOk=validMap(songEdits,song=>record(song)&&validText(song.title,150)&&song.title.trim()&&
-    typeof song.hidden==="boolean"&&Array.isArray(song.uses)&&song.uses.every(validUse));
+    typeof song.hidden==="boolean"&&(song.deleted===undefined||song.deleted===true)&&Array.isArray(song.uses)&&song.uses.every(validUse));
   const versionsOk=validMap(versions,list=>Array.isArray(list)&&list.every(validVersion));
   const tonesOk=validMap(toneEdits,edits=>record(edits)&&Object.entries(edits).every(([index,value])=>/^\d{1,5}$/.test(index)&&validVersion(value)));
   const plansOk=record(plans)&&Object.entries(plans).every(([key,plan])=>record(plan)&&
@@ -48,15 +48,16 @@ export function parseBackup(raw) {
     plans:Object.fromEntries(Object.entries(plans).map(([key,{day,event,variant,changed,items}])=>
       [key,{day,event,variant,changed,items:items.map(({id,song,slot,version,steps})=>({id,song,slot,version,steps}))}])),
     versions,
-    songEdits:Object.fromEntries(Object.entries(songEdits).map(([id,{title,hidden,uses}])=>[id,{title,hidden,uses}])),
+    songEdits:Object.fromEntries(Object.entries(songEdits).map(([id,{title,hidden,uses,deleted}])=>[id,{title,hidden,uses,...(deleted?{deleted:true}:{})}])),
     toneEdits,
   };
 }
 
 export function mountAdmin(view,{params,h,normalize,byId,versions,data,save,render,announce,publish,logout,history}) {
-  const song=byId.get(params.get("canto"));
+  const selected=byId.get(params.get("canto"));
+  const song=selected?.deleted?undefined:selected;
   const adding=params.has("nuevo");
-  const list=[...byId.values()].sort((a,b)=>a.title.localeCompare(b.title,"es"));
+  const list=[...byId.values()].filter(item=>!item.deleted).sort((a,b)=>a.title.localeCompare(b.title,"es"));
   const songLink = song => "#admin?canto="+encodeURIComponent(song.id);
   const button=(name,text,primary=false)=>`<button type="button" class="button small ${primary?"":"secondary"}" data-admin="${name}">${text}</button>`;
   const options=(entries,chosen)=>entries.map(([value,title])=>`<option value="${h(value)}" ${chosen===value?"selected":""}>${h(title)}</option>`).join("");
@@ -97,7 +98,10 @@ export function mountAdmin(view,{params,h,normalize,byId,versions,data,save,rend
         ${button("add-use","Agregar uso")}
       </fieldset>
       <label class="admin-check"><input type="checkbox" name="hidden" ${song?.hidden?"checked":""}> Ocultar del cancionero y de las sugerencias</label>
-      <div><button class="button" type="submit">Guardar canto</button></div>
+      <div class="actions">
+        <button class="button" type="submit">Guardar canto</button>
+        ${song?'<button class="button secondary small admin-delete" type="button" id="admin-delete-song">Eliminar canto</button>':""}
+      </div>
     </form>
   </section>${song?`<section class="card stack"><h2>Tonos y acordes</h2>
     <form id="admin-tone" class="stack"><label>Versión<select name="version">${options(toneOptions,selectedTone)}</select></label>
@@ -165,6 +169,16 @@ export function mountAdmin(view,{params,h,normalize,byId,versions,data,save,rend
   });
   view.querySelector("#admin-uses")?.addEventListener("click",event=>{
     if(event.target.closest('[data-admin="remove-use"]'))event.target.closest(".admin-use").remove();
+  });
+  view.querySelector("#admin-delete-song")?.addEventListener("click",()=>{
+    const message=`¿Eliminar «${song.title}» del cancionero?`+
+      (publish?"\n\nPublicá los cambios para aplicar la eliminación a todo el coro.":"");
+    if(!window.confirm(message))return;
+    const {id,title,hidden=false,uses}=song;
+    const edit={title,hidden,uses,deleted:true};
+    if(!save({...data,songEdits:{...data.songEdits,[id]:edit}}))return;
+    location.hash="admin";
+    announce(publish?"Canto eliminado del borrador. Publicá los cambios para aplicarlos.":"Canto eliminado.");
   });
   view.querySelector("#admin-song")?.addEventListener("submit",event=>{
     event.preventDefault();

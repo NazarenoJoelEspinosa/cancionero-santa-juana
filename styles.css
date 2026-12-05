@@ -180,3 +180,4 @@ pre { background: #f7f4ea; color: var(--ink); border-radius: 8px; padding: 12px;
 }
 
 .admin-sign-in { max-width: 29rem; }
+.button.admin-delete { color: #8b2d2d; border-color: #b97676; }

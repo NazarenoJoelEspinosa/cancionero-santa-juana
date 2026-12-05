@@ -184,7 +184,7 @@ function savePlan(current,items) {
   return save({...data,plans:{...data.plans,[current.id]:plan}});
 }
 function canAddToSlot(song,current,slot) {
-  return Boolean(song&&!song.hidden&&templates[current.event.kind].includes(slot)&&isSuggested(song,current.event.kind,slot));
+  return Boolean(song&&!song.hidden&&!song.deleted&&templates[current.event.kind].includes(slot)&&isSuggested(song,current.event.kind,slot));
 }
 const slotNotes = {
   "Salmo responsorial": "Si el coro no canta el salmo, puede proclamarlo el lector.",
@@ -387,7 +387,7 @@ function render() {
   for(const [id,edit] of Object.entries(data.songEdits)) {
     if(!byId.has(id))byId.set(id,{id,versions:[],...edit});
   }
-  sorted=[...byId.values()].filter(song=>!song.hidden).sort((a,b)=>a.title.localeCompare(b.title,"es"));
+  sorted=[...byId.values()].filter(song=>!song.hidden&&!song.deleted).sort((a,b)=>a.title.localeCompare(b.title,"es"));
   document.querySelectorAll("nav a").forEach(a=>a.getAttribute("href")==="#"+page ? a.setAttribute("aria-current","page") : a.removeAttribute("aria-current"));
   if(page==="admin") {
     if(canConnect&&!adminSession?.signedIn){showAdminSignIn();return;}
